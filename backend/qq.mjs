@@ -155,7 +155,7 @@ export function createQQAdapter({ appId = '', clientSecret = '', apiBase = API_B
     return refreshing;
   }
 
-  async function send(target, { text, audio, proactive = false, sequence = 1 } = {}) {
+  async function send(target, { text, audio, proactive = false, daily = false, sequence = 1, isCurrent } = {}) {
     if (!configured) throw qqError('尚未配置 QQ 机器人。', 'QQ_NOT_CONFIGURED');
     if (!['c2c', 'group'].includes(target?.type) || typeof target.id !== 'string' || !target.id) {
       throw qqError('QQ 消息缺少有效的会话。', 'QQ_INVALID_TARGET');
@@ -172,7 +172,9 @@ export function createQQAdapter({ appId = '', clientSecret = '', apiBase = API_B
     }
 
     const endpoint = `/v2/${target.type === 'c2c' ? 'users' : 'groups'}/${encodeURIComponent(target.id)}`;
-    const reply = proactive ? { is_wakeup: true } : { msg_id: target.messageId, msg_seq: sequence };
+    const reply = {};
+    if (!proactive) Object.assign(reply, { msg_id: target.messageId, msg_seq: sequence });
+    else if (!daily) reply.is_wakeup = true;
     let voice;
     try {
       voice = audio && voiceFilePayload(audio);
@@ -180,6 +182,7 @@ export function createQQAdapter({ appId = '', clientSecret = '', apiBase = API_B
       if (!content) throw error;
     }
     const token = await tokenForSend();
+    if (isCurrent && !await isCurrent()) return null;
     let payload = { msg_type: 0, content };
     if (voice) {
       try {
@@ -193,6 +196,7 @@ export function createQQAdapter({ appId = '', clientSecret = '', apiBase = API_B
       }
     }
     // The upload only creates media. Submit once outside the catch to avoid duplicate delivery after an uncertain result.
+    if (voice && isCurrent && !await isCurrent()) return null;
     const result = await post(`${endpoint}/messages`, { ...reply, ...payload }, token);
     if (typeof result.id !== 'string' || !result.id) {
       throw qqError('QQ 接口未确认消息已发送。', 'QQ_INVALID_RESPONSE');

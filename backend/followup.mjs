@@ -52,6 +52,12 @@ function recentPairs(messages, anchor, now, timeZone, localDate) {
 
 // Limit the reminder prompt to the same conversation that qualified it for delivery.
 export function followupMessages(messages, plan, timeZone, now) {
+  if (plan.reason === 'daily') {
+    // The conversation is at least a day old. Only the previous greeting helps
+    // draft today's message, so the model cannot read old chat as a live turn.
+    const previous = messages.findLast(m => m?.role === 'assistant' && m.kind === 'greeting' && m.at <= now);
+    return previous ? [previous] : [];
+  }
   const date = localTimeContext(plan.anchor, timeZone).localDate;
   const history = recentPairs(messages, plan.anchor, now, timeZone, date).slice(-4).flatMap(pair => [
     { role: 'user', text: pair.user, at: pair.userAt },
@@ -85,7 +91,7 @@ export function planFollowup(thread, settings, now = Date.now()) {
   const previous = thread.followup?.anchor === anchor ? thread.followup : null;
   if (!previous && thread.attemptedFor === anchor) return null;
   if (previous) {
-    if (!open || previous.stage !== 1 || !Number.isSafeInteger(previous.at) || previous.at < anchor || previous.at > now
+    if (!open || ['daily', 'manual'].includes(previous.reason) || previous.stage !== 1 || !Number.isSafeInteger(previous.at) || previous.at < anchor || previous.at > now
       || previous.delivered === false || (previous.delivered !== true && !thread.messages.some(m => m?.kind === 'greeting' && m.role === 'assistant' && m.at >= anchor))) return null;
     const dueAt = previous.at + 2 * hour, expiresAt = anchor + 5 * hour;
     return now < expiresAt && dueAt < expiresAt && localTimeContext(dueAt, settings?.timeZone).localDate === start.localDate ? { anchor, stage: 2, reason, dueAt, expiresAt } : null;

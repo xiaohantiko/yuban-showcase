@@ -1,4 +1,4 @@
-import { selectedVoice, voiceAvailableFor } from './voice-replies.mjs';
+import { greetingVoiceAvailable, selectedVoice, voiceAvailableFor } from './voice-replies.mjs';
 import { confirmedHistory, dueGreeting } from './greeting-schedule.mjs';
 import { createWeather, setWeatherGrant, visibleSettings, weatherGrantFor, weatherPermissionCurrent, weatherStatus } from './weather.mjs';
 import { voiceDesignRoute, voiceDesignResponse, voiceSelectionRoute, voiceSelectionResponse, previewReservation } from './voice-design-route.mjs';
@@ -343,15 +343,17 @@ function createRelay({ env, stateFile, sharedWeather, providers: injectedProvide
     };
   }
   function markActivity(thread) { thread.lastUserAt = Math.max(clock(), (thread.lastUserAt ?? 0) + 1); }
-  async function push(runtime, transport, target, message, { proactive = false, owner, balanceNotice = false, requiredWeatherGrant, followupCurrent } = {}) {
+  async function push(runtime, transport, target, message, { proactive = false, daily = false, owner, balanceNotice = false, requiredWeatherGrant, followupCurrent } = {}) {
     const stillAllowed = () => !requiredWeatherGrant || weatherPermissionCurrent(state.settings, requiredWeatherGrant, owner, clock());
     if (!stillAllowed() || stopped || !botIsEnabled(state.settings) || (owner && !sameBinding(owner))) return false;
     let audio, voiceRevision;
-    if (message.voice && !proactive) {
+    if ((!proactive && message.voice) || (proactive && transport === 'qq' && greetingVoiceAvailable(runtime.providers, state.settings))) {
       try {
         const current = await services();
         voiceRevision = current.voiceRevision;
-        audio = await current.providers.audio(message.text, { transport, useDeepseekVoice: state.settings.useDeepseekVoice === true });
+        if (!proactive || ((!followupCurrent || followupCurrent()) && stillAllowed() && greetingVoiceAvailable(current.providers, state.settings))) {
+          audio = await current.providers.audio(message.text, { transport, useDeepseekVoice: state.settings.useDeepseekVoice === true });
+        }
       } catch { /* Reply in text if voice generation fails. */ }
     }
     if (!await transportCurrent(runtime, transport) || (owner && !sameBinding(owner))) return false;
@@ -369,8 +371,9 @@ function createRelay({ env, stateFile, sharedWeather, providers: injectedProvide
     if (!stillAllowed() || (followupCurrent && !followupCurrent())) return false;
     if (audio && (await setup.runtime()).voiceRevision !== voiceRevision) audio = null;
     const text = renderForTransport(message);
-    const delivery = transport === 'qq' ? await deliverReply({ adapter: runtime.transports.qq, target, message, text, audio, proactive,
-      notice: ticket?.text, isCurrent: async () => stillAllowed() && botIsEnabled(state.settings) && (!owner || sameBinding(owner)) && await transportCurrent(runtime, transport),
+    const delivery = transport === 'qq' ? await deliverReply({ adapter: runtime.transports.qq, target, message, text, audio, proactive, daily,
+      notice: ticket?.text, isCurrent: async () => await transportCurrent(runtime, transport) && (!audio || !proactive || (await setup.runtime()).voiceRevision === voiceRevision)
+        && stillAllowed() && (!owner || sameBinding(owner)) && (!followupCurrent || followupCurrent()),
     }) : await runtime.transports[transport].send(target, { text, audio, proactive });
     if (delivery === null) return false;
     const receipt = { voice: delivery?.voice === true };
@@ -578,7 +581,7 @@ function createRelay({ env, stateFile, sharedWeather, providers: injectedProvide
           completion = turn.completion;
           thread.timeState = turn.timeState;
           if (state.settings.memoryEnabled !== false) thread.memory = turn.memory;
-          addMessage(thread, newMessage('user', text, { at: clock(), ...(turn.searching ? { kind: 'search' } : {}) }));
+          addMessage(thread, newMessage('user', text, { at: thread.lastUserAt, ...(turn.searching ? { kind: 'search' } : {}) }));
           addMessage(thread, turn.searching ? { ...message, kind: 'search' } : { ...message, pendingDelivery: true, ...(message.voice && { voiceDelivered: false }) });
         }
 
@@ -665,20 +668,22 @@ function createRelay({ env, stateFile, sharedWeather, providers: injectedProvide
         if (thread.lastUserAt !== activity || dueGreeting(thread, settings, after)?.stage !== plan.stage) return;
         // A timed-out delivery may have succeeded remotely. Do not retry it automatically.
         thread.attemptedFor = activity;
-        if (plan.reason !== 'manual') thread.followup = { anchor: activity, stage: plan.stage, at: after, delivered: false };
+        thread.followup = { anchor: activity, stage: plan.stage, reason: plan.reason, at: after, delivered: false };
         save();
         const followupCurrent = () => locks.get(lock) === sending && state.settings === settings && state.channels[key] === thread
           && clock() < plan.expiresAt && !isQuiet(clock(), settings);
         try {
-          if (!await push(runtime, owner.transport, target, message, { proactive: true, owner, requiredWeatherGrant, followupCurrent })) return;
-          log(owner.transport, 'greeting', 'ok', '已发送主动问候');
+          const receipt = await push(runtime, owner.transport, target, message, { proactive: true, daily: plan.reason === 'daily', owner, requiredWeatherGrant, followupCurrent });
+          if (!receipt) return;
+          if (receipt.voice) { message.voice = true; message.voiceDelivered = true; }
+          log(owner.transport, 'greeting', 'ok', receipt.voice ? '已发送语音问候' : '已发送文字问候');
         } catch (err) {
           log(owner.transport, 'greeting', 'error', transportError(err));
           return;
         }
         if (sameBinding(owner)) {
           addMessage(thread, message);
-          if (plan.reason !== 'manual') thread.followup.delivered = true;
+          thread.followup.delivered = true;
           save();
         }
       });
@@ -1007,7 +1012,7 @@ function createRelay({ env, stateFile, sharedWeather, providers: injectedProvide
         const { data } = await readJSON(req);
         requireActive();
         assertPluginSettingsPatch(state.settings, data);
-        try { state.settings = mergeSettings(state.settings, data); } catch (err) { fail(400, err.message); }
+        try { state.settings = mergeSettings(state.settings, data, clock()); } catch (err) { fail(400, err.message); }
         save();
         return send(res, 200, await snapshot(username, endpoints, account));
       }

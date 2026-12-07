@@ -59,6 +59,11 @@ export function voiceAvailableFor(providers, settings) {
   return providers.voiceAvailable === true || providers.voiceConfigured === true;
 }
 
+export function greetingVoiceAvailable(providers, settings) {
+  const wanted = settings.greetingVoice ?? (settings.outreachMode === 'daily' && voiceModeFor(settings) !== 'text');
+  return wanted && voiceAvailableFor(providers, settings);
+}
+
 export function occasionalVoice({ messages, input, reply, at, quiet, searching, weather, story, companionName }) {
   if (quiet || searching || weather || story || input.length > 110 || reply.length > 100 || !reply.trim()
     || /\n/u.test(input + reply) || quietContent.test(input) || quietContent.test(reply) || factual.test(input)) return false;

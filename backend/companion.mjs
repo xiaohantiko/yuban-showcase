@@ -222,6 +222,7 @@ export function companionGreetingPrompt(options, context) {
     `服务器提供的空闲时长（分钟）：${idle ?? '未知'}。它只用来选择问候语气，别报时长、提到已读未回、断定对方在做什么或暗示自己一直等着。`,
     ...(context.followupPlan ? [context.followupPlan.stage === 2
       ? '上次已经留过一句。这次只留一句温和的陈述，给这段话题一个可以以后再接的落点。别再提问、猜想出事或要求报平安。'
+      : context.followupPlan.reason === 'daily' ? '距离对方上次说话至少过了一整天。这是新的闲聊开头。可以从自己人设里挑个轻松话题，或随口问对方现在想聊点什么。不要接续上一段对话、猜测对方的近况，也别说刚刚聊过或催回复。'
       : context.followupPlan.reason === 'open' ? '对方明确提到还有话没讲完。自然接住那个话头，一句就好；关系随意时可以偶尔轻声招呼，别总用「人呢」、别问为什么没回。'
       : '刚才确实来回聊了几轮。可以从对方自己提的轻松话题接一句；别声称对方答应要回来。'] : []),
     ...(previous ? [`上一条主动问候仅用于避免重复：${JSON.stringify(previous)}`] : []),
@@ -240,6 +241,7 @@ export function validGreeting(value, context = {}) {
   if (!text || text.length > 70 || /[\r\n]/u.test(text) || /^(?:```|[-*]\s|[「“"]|(?:主动)?问候[:：]|来(?:留|打)(?:个|声|一声|个声)?(?:问候|招呼))/u.test(text)
       || (text.match(/(?:[。！？]+|[.!?]+(?=\s|$))/gu)?.length ?? 0) > 2) return null;
   if (text === context.messages?.findLast(({ kind }) => kind === 'greeting')?.text?.trim()) return null;
+  if (context.followupPlan?.reason === 'daily' && /(?:刚才|刚刚|方才|上回|上次|昨天|昨晚|前天|上周|之前|前面).{0,8}(?:那段|那件|那个|的话|的事|聊|讲|提到|说的|说了|说过)|(?:你|咱们|我们)(?:不是)?刚(?:说|提|聊|讲)|(?:刚才|刚刚|方才|昨天|昨晚)你|(?:还没|接着|继续)(?:讲|说|聊)完?/u.test(text)) return null;
   if (/惦记你.{0,4}最近还好吗|(?:来|过来)(?:跟你)?打(?:个|声|一声)招呼|温馨提醒|我是来(?:关心|问候)你的/u.test(text)) return null;
   if (/你(?:这会儿|现在|今天)?(?:肯定|准是|一定|八成)(?:还|又)?(?:在|忙|睡|累|很难过)/u.test(text)) return null;
   if (context.weatherContext?.status !== 'current'

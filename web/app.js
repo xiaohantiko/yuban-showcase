@@ -1,6 +1,6 @@
 const $ = (id) => document.getElementById(id);
 const routes = { admin: '管理后台', overview: '开始使用', ai: '高级接入', persona: '人设与记忆', companionship: '陪伴插件', greetings: '主动问候', usage: '用量看板', help: '使用说明', activity: '运行记录', feedback: '问题反馈' };
-const fields = { enabled: 'greet-enabled', outreachMode: 'outreach-mode', afterMinutes: 'delay', timeZone: 'chat-time-zone', quietEnabled: 'quiet-enabled', quietStart: 'quiet-start', quietEnd: 'quiet-end', voiceReplyMode: 'voice-mode', useDeepseekVoice: 'allow-deepseek-voice' };
+const fields = { enabled: 'greet-enabled', outreachMode: 'outreach-mode', greetingVoice: 'greeting-voice', afterMinutes: 'delay', timeZone: 'chat-time-zone', quietEnabled: 'quiet-enabled', quietStart: 'quiet-start', quietEnd: 'quiet-end', voiceReplyMode: 'voice-mode', useDeepseekVoice: 'allow-deepseek-voice' };
 const field = (name) => $(fields[name]);
 const time = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const ownerTime = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
@@ -21,6 +21,7 @@ let state;
 let initialStateRequest;
 let dirty = false;
 let deepseekVoiceEdited = false;
+let greetingVoiceEdited = false;
 let companionDirty = false;
 let companionSaving = false;
 let dshSaving = false;
@@ -1499,6 +1500,7 @@ function delayLabel(minutes) {
   return `${minutes} 分钟`;
 }
 function outreachSummary(rule) {
+  if (rule.outreachMode === 'daily') return '聊过天后，连续安静满 24 小时才问候，此后每天最多一条。';
   return rule.outreachMode === 'adaptive'
     ? '智能联系会参考最近的话题。通常最多一条，明确还有下文时才可能再留一句。'
     : '固定间隔为 ' + delayLabel(rule.afterMinutes) + '，每段沉默最多一条。';
@@ -1561,11 +1563,16 @@ function syncGreetingForm() {
     mixed: '日常闲聊大约一半用语音回复。想单独听语音或看文字，可以直接在 QQ 里说。',
     voice: '合适的闲聊优先发语音。你也可以在 QQ 说这条想看文字。',
   };
-  $('voice-mode-help').textContent = voiceHelp[field('voiceReplyMode').value] + ' 资料查询和主动问候发文字。';
+  $('voice-mode-help').textContent = voiceHelp[field('voiceReplyMode').value] + ' 资料查询发文字。';
+  const daily = field('outreachMode').value === 'daily';
   const manual = field('outreachMode').value === 'manual';
+  if (!greetingVoiceEdited && state?.settings?.greetingVoice == null) {
+    field('greetingVoice').checked = daily && field('voiceReplyMode').value !== 'text';
+  }
   $('fixed-delay-row').hidden = !manual;
   field('afterMinutes').disabled = !manual;
   $('outreach-mode-help').textContent = manual ? '按你设定的时间问候，免打扰时段会顺延。'
+    : daily ? '双方聊过后开始计时。你回复就重新计时，碰上免打扰会顺延。QQ 需允许机器人主动发消息。'
     : '聊到一半安静下来，伙伴会参考话题和你这几轮接话的速度。还没聊起来、已经道别或你在忙时，她会等你。';
   field('quietStart').disabled = !field('quietEnabled').checked;
   field('quietEnd').disabled = !field('quietEnabled').checked;
@@ -1660,6 +1667,7 @@ function render(next) {
   $('opted-in').textContent = `已开启问候的 QQ 好友：${next.stats?.optedIn ?? 0}`;
   if (!dirty) {
     deepseekVoiceEdited = false;
+    greetingVoiceEdited = false;
     for (const name of Object.keys(fields)) {
       const input = field(name);
       if (name === 'timeZone') renderTimeZone(settings.timeZone);
@@ -1754,6 +1762,7 @@ $('quick-greet').addEventListener('click', async (event) => {
 });
 $('settings').addEventListener('input', (event) => {
   dirty = true;
+  if (event.target === field('greetingVoice')) greetingVoiceEdited = true;
   if (event.target === field('useDeepseekVoice')) deepseekVoiceEdited = true;
   syncGreetingForm();
 });
@@ -1766,6 +1775,7 @@ $('settings').addEventListener('submit', async (event) => {
   for (const name of Object.keys(fields)) {
     const input = field(name);
     if (name === 'afterMinutes' && input.disabled) continue;
+    if (name === 'greetingVoice' && !greetingVoiceEdited && state.settings.greetingVoice == null) continue;
     if (name === 'useDeepseekVoice' && (state.services.voiceSelection?.enabled || !deepseekVoiceEdited || input.checked === (state.settings.useDeepseekVoice === true)
       || (input.checked && state.services.deepseekVoiceAvailable !== true))) continue;
     if (name === 'voiceReplyMode' && !Object.hasOwn(state.settings, name)) {

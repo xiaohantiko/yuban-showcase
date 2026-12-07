@@ -6,7 +6,7 @@ import { companionGreeting, companionTurnContext, validGreeting } from './compan
 import { boundedChatContext, MAX_STORED_MESSAGES } from './history.mjs';
 import { dshPluginIDs, selectedPlugins } from './plugin-capabilities.mjs';
 import { localTimeContext, validTimeZone } from './time-context.mjs';
-import { defaultOutreachMinutes, outreachModeFor } from './outreach.mjs';
+import { defaultOutreachMinutes, outreachModeFor, outreachModes } from './outreach.mjs';
 
 export const defaultSettings = Object.freeze({
   enabled: true, outreachMode: 'adaptive', afterMinutes: defaultOutreachMinutes, quietEnabled: true, quietStart: '23:00', quietEnd: '08:00',
@@ -33,6 +33,7 @@ export function readSettings(current) {
   settings.outreachMode = outreachModeFor(current);
   settings.voiceReplyMode = voiceModeFor(current);
   settings.voiceReplies = settings.voiceReplyMode === 'voice';
+  if (typeof settings.greetingVoice !== 'boolean') delete settings.greetingVoice;
   settings.useDeepseekVoice = current?.useDeepseekVoice === true;
   delete settings.companionStyle;
   settings.timeZone = validTimeZone(settings.timeZone) ? settings.timeZone : 'Asia/Shanghai';
@@ -41,7 +42,7 @@ export function readSettings(current) {
   return settings;
 }
 
-export function mergeSettings(current, input) {
+export function mergeSettings(current, input, now = Date.now()) {
   const next = readSettings(current);
   if ('timeZone' in input) {
     if (!validTimeZone(input.timeZone)) throw new Error('请选择有效的时区，例如 Asia/Shanghai');
@@ -69,7 +70,7 @@ export function mergeSettings(current, input) {
     if (persona === null || persona.length > 1_000) throw new Error('角色设定需为文本，最多 1000 个字符');
     next.companionPersona = persona;
   }
-  for (const key of ['enabled', 'quietEnabled', 'useDeepseekVoice', 'memoryEnabled']) {
+  for (const key of ['enabled', 'quietEnabled', 'useDeepseekVoice', 'memoryEnabled', 'greetingVoice']) {
     if (!(key in input)) continue;
     if (typeof input[key] !== 'boolean') throw new Error('开关值无效');
     next[key] = input[key];
@@ -81,7 +82,8 @@ export function mergeSettings(current, input) {
     next.voiceReplies = next.voiceReplyMode === 'voice';
   }
   if ('outreachMode' in input) {
-    if (input.outreachMode !== 'adaptive' && input.outreachMode !== 'manual') throw new Error('请选择智能联系或固定间隔');
+    if (!outreachModes.includes(input.outreachMode)) throw new Error('请选择智能联系、固定间隔或每日问候');
+    if (input.outreachMode === 'daily' && next.outreachMode !== 'daily') next.dailySince = now;
     next.outreachMode = input.outreachMode;
   }
   if ('afterMinutes' in input) {

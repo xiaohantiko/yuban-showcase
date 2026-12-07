@@ -18,6 +18,9 @@ test('outreach defaults to adaptive and preserves a previously chosen fixed dela
   assert.equal(readSettings(adaptive).outreachMode, 'adaptive');
   const fixedDefault = mergeSettings(adaptive, { outreachMode: 'manual', afterMinutes: 360 });
   assert.equal(readSettings(fixedDefault).outreachMode, 'manual');
+  const daily = mergeSettings(old, { outreachMode: 'daily' });
+  assert.equal(status(readSettings(daily)).outreachMode, 'daily');
+  assert.equal(mergeSettings(daily, { quietEnd: '07:00' }).outreachMode, 'daily');
   assert.equal(mergeSettings(adaptive, { afterMinutes: 12 }).outreachMode, 'manual');
   assert.throws(() => mergeSettings(old, { outreachMode: 'automatic' }), /请选择/u);
 });
@@ -37,4 +40,12 @@ test('outreach consent targets the stable pairing and cannot be transferred to a
   assert.throws(() => validateOutreach({ ...grant, consent: false }, status), { status: 400 });
   assert.throws(() => validateOutreach({ ...grant, recipient: 'another-contact' }, status), { status: 400 });
   assert.doesNotThrow(() => validateOutreach({ enabled: false, binding: status.binding }, status));
+});
+
+test('greeting voice inherits existing settings until explicitly chosen', () => {
+  assert.equal(Object.hasOwn(readSettings(), 'greetingVoice'), false);
+  assert.equal(Object.hasOwn(readSettings({ greetingVoice: null }), 'greetingVoice'), false);
+  assert.equal(mergeSettings({}, { greetingVoice: true }).greetingVoice, true);
+  assert.equal(mergeSettings({ greetingVoice: true }, { greetingVoice: false }).greetingVoice, false);
+  assert.throws(() => mergeSettings({}, { greetingVoice: 'true' }), /开关值无效/u);
 });

@@ -14,13 +14,14 @@ export function chatParagraphs(message) {
   return parts.length <= 3 ? parts : [...parts.slice(0, 2), parts.slice(2).join('\n\n')];
 }
 
-export async function deliverReply({ adapter, target, message, text, audio, proactive, notice, isCurrent }) {
+export async function deliverReply({ adapter, target, message, text, audio, proactive, daily, notice, isCurrent }) {
   const parts = !proactive && !audio && target.type === 'c2c' && message.kind === 'chat' ? chatParagraphs(message) : [text];
   let result;
   for (const [index, part] of parts.entries()) {
     if (index && !await isCurrent()) return null;
     const content = notice && index === parts.length - 1 ? part + '\n\n' + notice : part;
-    result = await adapter.send(target, { text: content, audio, proactive, ...(index ? { sequence: index + 1 } : {}) });
+    result = await adapter.send(target, { text: content, audio, proactive, ...(daily && { daily }), ...(proactive && { isCurrent }), ...(index ? { sequence: index + 1 } : {}) });
+    if (result === null) return null;
   }
   return { voice: result?.voice };
 }

@@ -3,9 +3,10 @@ import { botIsEnabled } from './plugin-activation.mjs';
 
 export const outreachRoute = '/api/plugins/outreach';
 export const defaultOutreachMinutes = 360;
+export const outreachModes = Object.freeze(['adaptive', 'manual', 'daily']);
 
 export function outreachModeFor(settings) {
-  if (settings?.outreachMode === 'adaptive' || settings?.outreachMode === 'manual') return settings.outreachMode;
+  if (outreachModes.includes(settings?.outreachMode)) return settings.outreachMode;
   const minutes = settings?.afterMinutes;
   return Number.isInteger(minutes) && minutes >= 1 && minutes <= 10080 && minutes !== defaultOutreachMinutes
     ? 'manual' : 'adaptive';

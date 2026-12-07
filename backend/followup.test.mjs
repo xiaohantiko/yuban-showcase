@@ -75,6 +75,9 @@ test('only a confirmed first delivery for a genuinely unfinished exchange can le
   thread.followup = { anchor, stage: 1, at: first.dueAt, delivered: false };
   assert.equal(planFollowup(thread, settings, first.dueAt), null);
   thread.followup.delivered = true;
+  for (const reason of ['daily', 'manual']) {
+    assert.equal(planFollowup({ ...thread, followup: { ...thread.followup, reason } }, settings, first.dueAt), null);
+  }
   const second = planFollowup(thread, settings, first.dueAt);
   assert.equal(second.stage, 2);
   assert.equal(second.dueAt, first.dueAt + 120 * minute);
