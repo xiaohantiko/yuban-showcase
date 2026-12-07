@@ -33,9 +33,9 @@ struct ConsoleDestination: Equatable {
     var entryURL: URL { origin.appendingPathComponent("login") }
     var statusURL: URL { origin.appendingPathComponent("api/auth/status") }
 
-    func connectionFailure(_ error: Error) -> String {
+    func connectionFailure(_ error: Error, route: ConsoleNetworkRoute) -> String {
         if let probe = error as? ConsoleProbeError { return probe.localizedDescription }
-        return ConsoleDirectSettings.originIPv4(for: self) == nil
+        return route.directAddress(for: self) == nil
             ? "请检查云端地址、网络和 HTTPS 证书，然后重试。"
             : "此 Mac 无法直连管理台。请检查 Wi-Fi 或有线网络，以及「云端连接」里保存的服务器 IPv4 地址。"
     }
@@ -197,7 +197,9 @@ struct ConsoleWebView: NSViewRepresentable {
                     try await ConsoleProbe.verify(destination, transport: transport)
                     return !Task.isCancelled
                 } catch {
-                    if !Task.isCancelled, let self, self.active { self.reportFailure(destination.connectionFailure(error)) }
+                    if !Task.isCancelled, let self, self.active {
+                        self.reportFailure(destination.connectionFailure(error, route: transport.route))
+                    }
                     return false
                 }
             }

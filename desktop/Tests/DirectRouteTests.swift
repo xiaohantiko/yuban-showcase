@@ -62,6 +62,8 @@ struct DirectRouteTests {
         precondition(route(otherPort) == nil && route(target) == nil)
         ConsoleDirectSettings.save(address, for: target, defaults: defaults)
         precondition(route(same) == address)
+        precondition(ConsoleNetworkRoute.system.directAddress(for: same, defaults: defaults) == nil)
+        precondition(ConsoleNetworkRoute.configured.directAddress(for: same, defaults: defaults) == address)
         precondition(route(sibling) == nil && route(subdomain) == nil && route(otherPort) == nil)
         ConsoleDirectSettings.save("", for: sibling, defaults: defaults)
         precondition(route(target) == address)

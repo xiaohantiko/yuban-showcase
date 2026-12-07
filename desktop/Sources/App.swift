@@ -27,6 +27,7 @@ private struct ConsoleWindow: View {
     @AppStorage("cloudConsoleOrigin") private var savedOrigin = ""
     @ViewState private var connection = ConnectionState.checking
     @ViewState private var connectionAttempt = UUID()
+    @ViewState private var networkRoute = ConsoleNetworkRoute.configured
     @ViewState private var showsConnection = false
     @ViewState private var openedPage = false
 
@@ -35,7 +36,14 @@ private struct ConsoleWindow: View {
         return ConsoleDestination.bundled?.origin.absoluteString ?? ""
     }
 
+    private var temporaryNetworkTitle: String? {
+        guard #available(macOS 14, *), let destination = ConsoleDestination(connectionAddress),
+              ConsoleDirectSettings.originIPv4(for: destination) != nil else { return nil }
+        return networkRoute == .configured ? "这次用系统网络" : "改回已配置的直连"
+    }
+
     var body: some View {
+        let attempt = connectionAttempt
         Group {
             switch connection {
             case .needsAddress:
@@ -47,31 +55,39 @@ private struct ConsoleWindow: View {
                 VStack(spacing: 12) {
                     ProgressView()
                     Text("正在检查云端账号服务…").foregroundStyle(.secondary)
+                    temporaryNetworkButton()
                 }
             case .connected(let destination, let transport):
-                ConsoleWebView(destination: destination, transport: transport, didOpenPage: { openedPage = true }) { message in
-                    if case .connected(let current, _) = connection, current == destination {
+                ConsoleWebView(destination: destination, transport: transport, didOpenPage: {
+                    if attempt == connectionAttempt { openedPage = true }
+                }) { message in
+                    if attempt == connectionAttempt {
                         connection = .failed(message)
                     }
                 }
+                .id(attempt)
                 .overlay {
                     if !openedPage {
-                        ProgressView("正在打开宇伴…")
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .background(Color(nsColor: .windowBackgroundColor))
+                        VStack(spacing: 12) {
+                            ProgressView("正在打开宇伴…")
+                            temporaryNetworkButton()
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color(nsColor: .windowBackgroundColor))
                     }
                 }
             case .failed(let message):
                 connectionNotice("无法打开管理台", message, systemImage: "cloud.slash") {
                     Button("修改云端地址") { showsConnection = true }
-                    Button("重试") { connectionAttempt = UUID() }
+                    temporaryNetworkButton()
+                    Button("重试") { reconnect(using: networkRoute) }
                         .keyboardShortcut(.defaultAction)
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .windowBackgroundColor))
-        .task(id: connectionAttempt) { await openCloud(attempt: connectionAttempt) }
+        .task(id: attempt) { await openCloud(attempt: attempt) }
         .toolbar {
             if #unavailable(macOS 27.0), case .connected(let destination, _) = connection {
                 ToolbarItem(placement: .primaryAction) {
@@ -90,17 +106,38 @@ private struct ConsoleWindow: View {
             }
         }
         .sheet(isPresented: $showsConnection) {
-            ConnectionSheet(address: connectionAddress, savedDestination: ConsoleDestination(connectionAddress)) { destination in
+            ConnectionSheet(address: connectionAddress, savedDestination: ConsoleDestination(connectionAddress),
+                            temporaryNetworkTitle: temporaryNetworkTitle,
+                            switchNetwork: switchNetwork) { destination in
                 savedOrigin = destination.origin.absoluteString
                 showsConnection = false
-                connectionAttempt = UUID()
+                reconnect(using: .configured)
             }
         }
     }
 
+    @ViewBuilder
+    private func temporaryNetworkButton() -> some View {
+        if let title = temporaryNetworkTitle { Button(title, action: switchNetwork) }
+    }
+
+    private func switchNetwork() {
+        showsConnection = false
+        reconnect(using: networkRoute == .configured ? .system : .configured)
+    }
+
+    private func reconnect(using route: ConsoleNetworkRoute) {
+        connectionAttempt = UUID()
+        networkRoute = route
+        openedPage = false
+        connection = .checking
+    }
+
     @MainActor
     private func openCloud(attempt: UUID) async {
+        guard attempt == connectionAttempt else { return }
         let address = connectionAddress
+        let route = networkRoute
         guard let destination = ConsoleDestination(address) else {
             connection = address.isEmpty
                 ? .needsAddress
@@ -110,11 +147,11 @@ private struct ConsoleWindow: View {
         connection = .checking
         openedPage = false
         do {
-            let transport = try await ConsoleTransport.prepare(for: destination)
+            let transport = try await ConsoleTransport.prepare(for: destination, route: route)
             if !Task.isCancelled, connectionAttempt == attempt { connection = .connected(destination, transport) }
         } catch {
             guard !Task.isCancelled, connectionAttempt == attempt else { return }
-            connection = .failed(destination.connectionFailure(error))
+            connection = .failed(destination.connectionFailure(error, route: route))
         }
     }
 
@@ -141,6 +178,8 @@ private struct ConnectionSheet: View {
     @FocusState private var addressFocused: Bool
     @ViewState var address: String
     let savedDestination: ConsoleDestination?
+    let temporaryNetworkTitle: String?
+    let switchNetwork: () -> Void
     let connect: (ConsoleDestination) -> Void
     @ViewState private var copyMessage: String?
     @ViewState private var directAddress = ""
@@ -194,6 +233,12 @@ private struct ConnectionSheet: View {
 
             if let savedDestination, destination == savedDestination {
                 VStack(alignment: .leading, spacing: 6) {
+                    if let title = temporaryNetworkTitle {
+                        Button(title, action: switchNetwork)
+                        Text("切换线路后需重新登录。已保存的直连地址会保留。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                     Button("复制旧版管理口令") { copyLegacyPassword(for: savedDestination.origin) }
                     Text(copyMessage ?? "只有认领原有管理台时才需要旧版口令。")
                         .font(.caption)
