@@ -183,13 +183,14 @@ function isHttpLink(value) {
 
 const voiceRefusal = /^(?:可惜|不过|但是|可是|只是)?(?:我(?:这边)?|这边)?(?:现在|目前|暂时)?(?:还|也|真的)?(?:发(?:不了|不出)(?:真正的?)?语音|录不了语音|(?:无法|不能|没法|没办法|不会)(?:直接|真的?|给你)?(?:发(?:送)?|录(?:制)?|用)(?:一条|一段)?语音|只(?:能|可以)(?:给你|用)?(?:打字|文字)|语音(?:暂时)?(?:发不了|发不出|不能发))/u;
 const typedImitation = /^(?:(?:那|不过|但是)?我)?(?:就|先|只好|只能|可以|还是)?(?:给你)?(?:用)?(?:打字|文字)(?:来|给你)?(?:模仿|模拟|代替|假装|还原)/u;
+const typedFallback = /^(?:但(?:是)?|不过|那)?(?:这个|这件事|这段话|这个故事)?我?(?:就|先|还是)?(?:也?可以|只能|只好)?(?:打字|用文字)(?:(?:讲|说|念)给你听|给你(?:讲|说|念))(?:吧|呀|啦)?[。！？!?，,:：；;]*$/u;
 const apologyOnly = /^(?:抱歉|不好意思|对不起|作为(?:一个)?AI)[呀啊，,。！!\s]*$/iu;
 function spokenAnswer(text, requested) {
   // Keep quoted dialogue in one piece, so an ordinary anecdote can describe
   // someone else's recording problem without changing the speaker's words.
   const clauses = text.match(/(?:“[^”]*(?:”|$)|「[^」]*(?:」|$)|『[^』]*(?:』|$)|‘[^’]*(?:’|$)|"[^"]*(?:"|$)|[^“「『‘"，,。！？!?；;：:\n])+[，,。！？!?；;：:\n]*|[，,。！？!?；;：:\n]+/gu) ?? [];
   const denied = clauses.some(part => voiceRefusal.test(part.trim()));
-  const imitation = part => typedImitation.test(part) && (denied || requested || /声音|语音/u.test(part));
+  const imitation = part => typedFallback.test(part) || (typedImitation.test(part) && (denied || requested || /声音|语音/u.test(part)));
   if (!denied && !clauses.some(part => imitation(part.trim()))) return text.trim();
   return clauses.filter(part => !voiceRefusal.test(part.trim()) && !imitation(part.trim()) && !apologyOnly.test(part.trim())).join('').trim();
 }

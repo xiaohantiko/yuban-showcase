@@ -544,7 +544,7 @@ function createRelay({ env, stateFile, sharedWeather, providers: injectedProvide
           message = newMessage('assistant', thread.optedIn ? '好呀，等你一阵子没回时，我会来问候一声。随时发「关闭问候」就能停下。' : commandOff.test(text) ? '问候已关闭。你想聊天的时候，我都在。' : '目前只有支持主动问候的单聊可以开启哦。');
         } else {
           const story = parsed[STORY_FLUSH] ? { action: 'flush', state: null, text }
-            : observeStory(thread.storyTurn, text, { now: parsed.receivedAt ?? clock() });
+            : observeStory(thread.storyTurn, text, { now: parsed.receivedAt ?? clock(), companionName: settings.companionName });
           thread.storyTurn = story.state;
           thread.storyTarget = story.state ? { ...parsed.target } : null;
           if (story.action === 'buffer') {

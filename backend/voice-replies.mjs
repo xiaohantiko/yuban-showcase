@@ -3,8 +3,9 @@ export function voiceModeFor(settings) {
   return ['text', 'occasionally', 'mixed', 'voice'].includes(mode) ? mode : settings?.voiceReplies === true ? 'voice' : 'text';
 }
 
-// Kept separate from ordinary discussion of voice models, settings or messages.
-export const voiceRequest = /^(?:(?:请你?|可以|能不能|麻烦你?)\s*)?(?:(?:用语音(?:来)?(?:回复|回答|告诉我|说|讲|念)|发(?:一?[条段个])?语音(?:回复|回答)?|语音(?:回复|回答)(?!功能|设置|模型|接口|服务|模式|怎么|是什么)|语音(?=$|[\s：:,，])))[\s：:,，]*/u;
+// Keep the conversational verb in shorthand such as “语音讲讲”, and avoid
+// treating technical terms such as “语音讲座” as a request to speak.
+export const voiceRequest = /^(?:(?:请你?|可以|能不能|麻烦你?)\s*)?(?:用语音(?:来)?(?:回复|回答|告诉我|说|讲|念)|发(?:一?[条段个])?语音(?:回复|回答)?|语音(?:回复|回答)(?!功能|设置|模型|接口|服务|模式|怎么|是什么)|语音(?=$|[\s：:,，]|说说|讲讲|聊聊|念念|读读|(?:跟我|和我|对我|给我|陪我)(?:说|讲|聊|念|读)|(?:说|讲|聊|念|读)(?:一[句段遍首下]|[句段遍首个点声]|给我)))[\s：:,，]*/u;
 const prefersText = /(?:别|不要|不用|先别|暂时别|不想|不方便|没法|不能)(?:再|给我|用|发|听|你的?|收|放|播|播放){0,4}语音|(?:只|直接|请|麻烦|还是|改用|用|发)(?:发|用)?文字(?:回复|回答|说|吧|就行|就好)?|(?:打字|文字)(?:回复|回答|说|就好|即可|就行|给我|发给我|发我)|能打字吗/u;
 const asksToHear = /^(?:(?:我(?:就)?)?(?:想|好想|想要)听(?:听|一下)?(?:你(?:的)?(?:声音|语音)|你(?:亲口|用语音)(?:跟我|和我|给我)?说)|(?:你)?(?:能不能|可不可以|可以|能|请|麻烦)?(?:给我|帮我)?(?:发(?:一?[个条段])?语音|用语音(?:回复|回答|说|讲|念)))/u;
 const formatQuestion = /^(?:(?:你)?(?:可以|能不能|可不可以|方便|能)(?:用)?语音|(?:能不能|可以|给我)?来(?:一?[条段个])语音)(?:吗|么|呀|吧|啊)?$/u;
@@ -20,7 +21,7 @@ export function requestedVoice(text, companionName = '') {
   if (narratedQuote.test(direct)) return undefined;
   if (direct.split(/[，,。！？!?；;\n]/u).some(part => {
     let phrase = part.trim().replace(familyAddress, '');
-    if (companionName && phrase.startsWith(companionName)) phrase = phrase.slice(companionName.length).trimStart();
+    if (companionName && phrase.startsWith(companionName)) phrase = phrase.slice(companionName.length).replace(/^[\s：:、]+/u, '');
     return spokenToMe.test(phrase) || voiceRequest.test(phrase) || asksToHear.test(phrase) || formatQuestion.test(phrase);
   })) return true;
   return undefined;

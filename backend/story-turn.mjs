@@ -1,3 +1,5 @@
+import { requestedVoice } from './voice-replies.mjs';
+
 export const STORY_PAUSE_MS = 8_000;
 const MAX_STORY_CHARS = 6_000;
 const MAX_STORY_PARTS = 64;
@@ -55,20 +57,21 @@ export function dueStory(state, now = Date.now()) {
     ? state.parts.join('\n') || null : null;
 }
 
-export function observeStory(previous, input, { now = Date.now() } = {}) {
+export function observeStory(previous, input, { now = Date.now(), companionName } = {}) {
   const text = String(input ?? '').trim();
   const state = valid(previous) ? previous : null;
   if (urgent.test(text)) return { action: 'reply', state: state && { ...state, mode: 'explicit', nextFlushAt: null }, text };
   if (state && cancel.test(text)) return { action: 'cancel', state: null };
+  const hold = explicit.test(text);
+  const voiceDirected = !hold && !reportedQuestion.test(text) && requestedVoice(text, companionName) === true;
   if (state && (done.test(text) || (!reportedQuestion.test(text) && handover.test(text))
-    || (state.mode === 'narrative' && (directedQuestion(text) || contact.test(text))))) {
+    || (state.mode === 'narrative' && !hold && (voiceDirected || directedQuestion(text) || contact.test(text))))) {
     return state.parts.length ? { action: 'flush', state: null, text: compact([...state.parts, text]).join('\n') }
       : { action: 'reply', state: null, text };
   }
-  const hold = explicit.test(text);
   // A short neutral observation may be the first part of a story. Give it a
   // brief pause without delaying contact, emotional bids, tasks or questions.
-  if (!state && !hold && !preface.test(text) && (immediate(text)
+  if (!state && !hold && !preface.test(text) && (voiceDirected || immediate(text)
     || !(narrative.test(text) || event.test(text) || unfinished.test(text) || ([...text].length >= 6 && !/[。！.!]$/u.test(text))))) {
     return { action: 'reply', state: null, text };
   }

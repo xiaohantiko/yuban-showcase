@@ -180,14 +180,16 @@ test('addressed conversational voice requests override a preceding voice turn wh
   const previous = [{ role: 'assistant', text: '挑蓝色那支吧。', voice: true, voiceDelivered: true }];
   const mixed = { ...settings, voiceReplyMode: 'mixed', companionName: '小禾' };
   for (const input of ['姐姐，用语音跟我说说竹笛怎么选。', '小禾用语音对我讲个小故事', '请给我用语音念两句诗吧',
-    '可以用语音和我聊聊电影吗？', '哥哥用语音给我说声早安吧', '用语音陪我聊两句']) {
+    '可以用语音和我聊聊电影吗？', '哥哥用语音给我说声早安吧', '用语音陪我聊两句',
+    '语音讲讲你小时候养的猫吧', '小禾：语音读一遍吧', '姐姐，语音给我说说桂花的故事']) {
     assert.equal((await turn(input, { settings: mixed, messages: previous })).voice, true, input);
   }
   for (const input of ['先别用语音跟我说，车上有点挤', '可以给我用语音念吗？算了，还是打字就好']) {
     assert.equal(requestedVoice(input), false, input);
   }
   for (const input of ['别人的例句是“姐姐，用语音跟我说说看”，你怎么理解？', '他说：「给我用语音念两句诗！」',
-    '姐姐用语音跟我说过这个典故']) assert.equal(requestedVoice(input), undefined, input);
+    '姐姐用语音跟我说过这个典故', '语音讲座什么时候开始？', '语音说话功能在哪？',
+    '我记得他说：“语音讲讲这本书。”']) assert.equal(requestedVoice(input), undefined, input);
 });
 
 test('a voice-capable QQ chat keeps substantive words and retries a text-only impersonation', async () => {
@@ -203,6 +205,8 @@ test('a voice-capable QQ chat keeps substantive words and retries a text-only im
   const actual = '我选口琴，放在兜里就能带走。';
   assert.deepEqual(await reply([denial + actual]), { text: actual, count: 1 });
   assert.deepEqual(await reply([denial, actual]), { text: actual, count: 2 });
+  assert.deepEqual(await reply(['不过这个故事可以打字说给你听。\n\n' + actual]), { text: actual, count: 1 });
+  assert.deepEqual(await reply(['但这件事还是用文字讲给你听吧。', actual]), { text: actual, count: 2 });
   const quote = '她说：“别急，我只能打字，不能发语音。”我就等她慢慢回。';
   assert.deepEqual(await reply([quote]), { text: quote, count: 1 });
   const unrelated = '用文字模拟一段鼓点，也挺好玩。';

@@ -108,6 +108,25 @@ test('a quoted story question does not release the buffer but a direct handoff d
   assert.equal(observeStory(first.state, '我想问，你今天开心吗？', { now: 30 }).action, 'flush');
 });
 
+test('a direct voice request bypasses the story pause and an explicit wait still holds it', () => {
+  const options = { now: 20, companionName: '小禾' };
+  const request = '语音讲讲你小时候养的猫吧';
+  for (const text of [request, '小禾' + request]) {
+    assert.deepEqual(observeStory(null, text, options), { action: 'reply', state: null, text });
+  }
+  const story = observeStory(null, '窗台上有只鸟', { now: 0 }).state;
+  for (const text of ['朋友说：「' + request + '」', '她问我，' + request]) {
+    assert.equal(observeStory(story, text, options).action, 'buffer');
+  }
+  const handoff = observeStory(story, request, options);
+  assert.equal(handoff.action, 'flush');
+  assert.equal(handoff.text, '窗台上有只鸟\n' + request);
+  const waiting = observeStory(story, '先别回复，' + request + '，好不好？', options);
+  assert.equal(waiting.state.mode, 'explicit');
+  assert.equal(dueStory(waiting.state, 100_000), null);
+  assert.equal(observeStory(waiting.state, request, options).action, 'buffer');
+});
+
 test('obvious urgent help bypasses buffering and preserves prior text without an automatic interruption', () => {
   const state = observeStory(null, '窗台上有只鸟', { now: 0 }).state;
   for (const text of ['快叫救护车', '救命', '着火了', '我这会不安全', '我现在有危险']) {
