@@ -34,6 +34,21 @@ function output(bytes = wave()) {
   };
 }
 
+test('the console audition returns a playable polished WAV for the enrolled voice', async () => {
+  const frames = 24_000;
+  const source = wave(frames * 2);
+  for (let i = 0; i < frames; i++) {
+    if (i < 2400 || i >= frames - 2400) source.writeInt16LE(Math.round(1800 * Math.sin(i * Math.PI / 48)), 44 + i * 2);
+  }
+  const preview = await designVoicePreview(example, { fetchImpl: async () => Response.json({ output: output(source) }) });
+  const samples = Buffer.from(preview.bytes);
+  assert.equal(preview.voiceId, voiceId);
+  assert.ok(samples.length < source.length);
+  assert.ok(samples.length > 44 + 4800 * 2);
+  assert.equal(samples.readUInt32LE(4), samples.length - 8);
+  assert.equal(samples.readUInt32LE(40), samples.length - 44);
+});
+
 test('one Beijing enrollment returns only its own preview and identifier', async () => {
   for (const [workspaceId, hostname, language, previewText] of [
     ['ws-example', 'ws-example.cn-beijing.maas.aliyuncs.com', 'zh', example.previewText],

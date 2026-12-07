@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer';
+import { isMonoChatWave, polishBailianWave } from './bailian-audio.mjs';
 import { bailianBeijingOrigin, bailianVoiceModel, isDesignedVoiceId, readProviderJson, validWave } from './bailian-voice-preview.mjs';
 import { groundedReply } from './grounded-reply.mjs';
 import { reportsCurrentWeather, weatherAnswer, weatherChatText } from './weather.mjs';
@@ -88,58 +89,7 @@ function bailianSpeechText(text) {
   return /[\p{L}\p{N}]/u.test(spoken) ? spoken : '';
 }
 
-const chatDeliveryInstruction = '用平时和熟人说话的音量，声音清楚、松弛，气息稳稳托住每个短句。字与字顺着意思自然连起来，收尾轻轻落稳。';
-function isMonoChatWave(wav) {
-  return wav.length > 44 && wav.length % 2 === 0 && wav.toString('latin1', 0, 4) === 'RIFF'
-    && wav.toString('latin1', 8, 16) === 'WAVEfmt ' && wav.readUInt32LE(16) === 16
-    && wav.readUInt16LE(20) === 1 && wav.readUInt16LE(22) === 1 && wav.readUInt32LE(24) === 24_000
-    && wav.readUInt32LE(28) === 48_000 && wav.readUInt16LE(32) === 2 && wav.readUInt16LE(34) === 16
-    && wav.toString('latin1', 36, 40) === 'data';
-}
-
-// Only the 44-byte mono PCM layout reaches this helper. The actual synthesized
-// gaps are effectively digital silence. Keep all speech and breath samples.
-function compactChatWave(wav, text) {
-  const frames = (wav.length - 44) / 2;
-  const amplitude = i => Math.abs(wav.readInt16LE(44 + 2 * i));
-  const intentional = /…|\.{3}|。{2}|[—–]|\n|[（(【\[]\s*(?:停顿|停一下|停一停|pause|silence)/iu.test(text);
-  const cuts = [];
-  const splice = i => {
-    // Find two adjoining near-zero samples within 2 ms of the desired boundary.
-    for (let distance = 0; distance <= 48; distance++) {
-      for (const frame of [i - distance, i + distance]) {
-        if (amplitude(frame - 1) <= 2 && amplitude(frame) <= 2) return 44 + 2 * frame;
-      }
-    }
-    return -1;
-  };
-  let start = 0;
-  for (let i = 0; i <= frames; i++) {
-    if (i < frames && amplitude(i) <= 24) continue;
-    const length = i - start;
-    const edge = start === 0 || i === frames;
-    const compress = edge ? length > 180 * 24 && length < frames : !intentional && length > 450 * 24;
-    if (compress) {
-      const keep = (edge ? 150 : 160) * 24;
-      const left = start === 0 ? 44 : splice(start + keep);
-      const right = i === frames ? wav.length : splice(i - keep);
-      if (left >= 44 && right > left) cuts.push([left, right]);
-    }
-    start = i + 1;
-  }
-  if (!cuts.length) return wav.length;
-  let src = 44, dest = 44;
-  for (const [left, right] of cuts) {
-    wav.copyWithin(dest, src, left);
-    dest += left - src;
-    src = right;
-  }
-  wav.copyWithin(dest, src);
-  const size = dest + wav.length - src;
-  wav.writeUInt32LE(size - 8, 4);
-  wav.writeUInt32LE(size - 44, 40);
-  return size;
-}
+const chatDeliveryInstruction = '像给熟人留一条微信语音，一口气把一个意思说完整。词组连着说，轻重音自然，只在换意思或换气时轻轻停一下，问句也顺着前半句说下去。';
 
 async function synthesizeBailian({ origin, apiKey, voiceId, text, chatDelivery, fetchImpl, onUsage }) {
   const signal = AbortSignal.timeout(30_000);
@@ -182,7 +132,7 @@ async function synthesizeBailian({ origin, apiKey, voiceId, text, chatDelivery, 
     wav.writeUInt32LE(wav.length - 44, 40);
   }
   if (!validWave(wav)) throw new Error('百炼返回的语音文件无效');
-  const size = chatDelivery && mono && wav.readUInt32LE(40) === wav.length - 44 ? compactChatWave(wav, text) : wav.length;
+  const size = chatDelivery ? polishBailianWave(wav, text).length : wav.length;
   return { bytes: bytes.subarray(0, size), contentType: 'audio/wav', filename: 'yuban-voice.wav' };
 }
 

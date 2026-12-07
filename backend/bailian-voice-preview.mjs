@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer';
+import { polishBailianWave } from './bailian-audio.mjs';
 
 export const bailianVoiceModel = 'qwen-audio-3.1-tts-flash';
 const voicePrefix = `${bailianVoiceModel}-vd-yuban-`;
@@ -115,7 +116,7 @@ export async function readProviderJson(response, signal, limit) {
   }
 }
 
-async function previewOutput(response, signal) {
+async function previewOutput(response, signal, previewText) {
   const output = (await readProviderJson(response, signal, maxResponseBytes))?.output;
   const audio = output?.preview_audio;
   const voiceId = output?.voice_id;
@@ -127,7 +128,8 @@ async function previewOutput(response, signal) {
       || !/^[A-Za-z0-9+/]+={0,2}$/.test(audio.data)) throw new PreviewError(502, invalidAudio);
   const bytes = Buffer.from(audio.data, 'base64');
   if (bytes.length > maxWaveBytes || !validWave(bytes)) throw new PreviewError(502, invalidAudio);
-  return { bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength), contentType: 'audio/wav', voiceId };
+  const wav = polishBailianWave(bytes, previewText);
+  return { bytes: new Uint8Array(wav.buffer, wav.byteOffset, wav.byteLength), contentType: 'audio/wav', voiceId };
 }
 
 const invalidKey = '密钥验证失败。请确认使用百炼北京地域的通用 API Key，且密钥仍然有效。';
@@ -189,7 +191,7 @@ export async function designVoicePreview(input = {}, { fetchImpl = fetch, signal
       }),
     });
     if (!response.ok) throw await vendorError(response, requestSignal);
-    return await previewOutput(response, requestSignal);
+    return await previewOutput(response, requestSignal, previewText);
   } catch (error) {
     if (requestSignal.aborted) throw new PreviewError(504, '试听请求已停止。可以先到百炼查看是否已经生成该音色，再决定是否重试。');
     if (error instanceof PreviewError) throw error;
