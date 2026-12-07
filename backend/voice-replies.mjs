@@ -48,12 +48,14 @@ export function mixedVoice({ messages, input, reply, searching, weather, story }
 }
 
 export function selectedVoice(providers, settings, fallback = 'none') {
+  if (providers.elevenlabsVoiceSelected) return providers.elevenlabsVoiceAvailable ? 'elevenlabs' : 'none';
   if (providers.bailianVoiceSelected) return providers.bailianVoiceAvailable ? 'bailian' : 'none';
   if (settings.useDeepseekVoice) return providers.deepseekVoiceAvailable ? 'deepseek' : 'none';
   return providers.voiceProvider ?? (providers.voiceConfigured ? 'remote' : fallback);
 }
 
 export function voiceAvailableFor(providers, settings) {
+  if (providers.elevenlabsVoiceSelected) return providers.elevenlabsVoiceAvailable === true;
   if (providers.bailianVoiceSelected) return providers.bailianVoiceAvailable === true;
   if (settings.useDeepseekVoice) return providers.deepseekVoiceAvailable === true;
   return providers.voiceAvailable === true || providers.voiceConfigured === true;

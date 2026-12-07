@@ -63,7 +63,17 @@ test('only signed-in console accounts can audition; quotas, audio and keys stay 
   const disconnected = Promise.withResolvers();
   const slowQuery = Promise.withResolvers();
   const finishQuery = Promise.withResolvers();
+  const elevenKey = randomUUID();
+  const akaneId = '3321Alera3fXjEWjjbAX';
+  let elevenCalls = 0;
   const fetchImpl = async (url, init) => {
+    if (new URL(url).hostname === 'api.elevenlabs.io') {
+      elevenCalls++;
+      const headers = new Headers(init.headers);
+      assert.equal(headers.get('authorization'), null);
+      if (headers.get('xi-api-key') !== elevenKey) return new Response(elevenKey, { status: 403 });
+      return new Response(Buffer.from(wave, 'base64'), { headers: { 'Content-Type': 'audio/wav' } });
+    }
     const action = JSON.parse(init.body).input;
     if (action.action === 'query_voice') {
       assert.equal(new URL(url).hostname, 'workspace-test.cn-beijing.maas.aliyuncs.com');
@@ -174,11 +184,36 @@ test('only signed-in console accounts can audition; quotas, audio and keys stay 
   await close();
   await boot();
   assert.deepEqual((await state(a)).services.voiceSelection, { enabled: true, voiceId, needsRecovery: false });
+  const akane = { enabled: true, provider: 'elevenlabs', apiKey: elevenKey };
+  now += 60_000;
+  const unrelated = await select(a, { ...akane, voiceId });
+  assert.equal(unrelated.status, 400);
+  const failed = await select(a, { ...akane, apiKey: randomUUID() });
+  assert.equal(failed.status, 502);
+  assert.ok(!(await failed.text()).includes(elevenKey));
+  assert.equal((await state(a)).services.voice, 'bailian');
+  assert.equal((await state(a)).services.elevenlabsVoiceSelection, true);
+  assert.equal((await select(a, akane)).status, 429);
+  now += 60_000;
+  const simultaneous = await Promise.all([select(a, akane), select(a, akane)]);
+  assert.ok(simultaneous.every(r => r.ok || r.status === 429));
+  assert.ok(simultaneous.some(r => r.ok));
+  assert.equal((await select(a, akane)).status, 200);
+  assert.equal(elevenCalls, 2, 'one rejected verification and one successful verification');
+  await close();
+  await boot();
+  const active = await state(a);
+  assert.deepEqual(active.services.voiceSelection, { enabled: true, provider: 'elevenlabs', voiceId: akaneId, needsRecovery: false });
+  assert.equal(active.services.voice, 'elevenlabs');
+  assert.deepEqual(active.settings, initial.settings);
+  assert.equal((await state(b)).services.voiceSelection.enabled, false);
   for (const name of await readdir(folder, { recursive: true, withFileTypes: true })) {
     if (!name.isFile()) continue;
     const saved = await readFile(join(name.parentPath ?? name.path, name.name), 'utf8');
-    for (const value of [input.apiKey, voiceId]) assert.ok(!saved.includes(value));
+    for (const value of [input.apiKey, voiceId, elevenKey]) assert.ok(!saved.includes(value));
   }
+  assert.equal((await select(a)).status, 200);
+  assert.equal((await state(a)).services.voice, 'bailian');
   const slower = select(a, { ...selection, voiceId: voiceId + '-pending' });
   await slowQuery.promise;
   assert.equal((await select(a, { enabled: false })).status, 200);

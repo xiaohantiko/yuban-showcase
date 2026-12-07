@@ -9,9 +9,9 @@ const dailyLimit = 12;
 
 // Each Node tenant and each single-account Worker has its own timestamp list.
 // A reservation survives failed or interrupted calls which may have created a billed voice.
-export function previewReservation(attempts, now) {
+export function previewReservation(attempts, now, spacing = cooldown) {
   const recent = attempts.filter(at => at > now - day);
-  const next = Math.max((recent.at(-1) ?? -Infinity) + cooldown,
+  const next = Math.max((recent.at(-1) ?? -Infinity) + spacing,
     recent.length >= dailyLimit ? recent[0] + day : -Infinity);
   if (next > now) return { retryAfter: Math.ceil((next - now) / 1000) };
   return { attempts: [...recent, now] };
@@ -39,6 +39,7 @@ export async function voiceSelectionResponse({ readInput, selectVoice, ...reques
     const status = await selectVoice(input);
     return Response.json(status, { headers: { 'Cache-Control': 'no-store' } });
   } catch (e) {
+    if (e?.status === 429 && Number.isSafeInteger(e.retryAfter)) return errorResponse(429, e.message, { 'Retry-After': String(e.retryAfter) });
     if ([400, 403, 409, 502, 503].includes(e?.status)) return errorResponse(e.status, e.message);
     return errorResponse(503, '当前无法保存音色设置。');
   }

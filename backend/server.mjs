@@ -208,6 +208,12 @@ function createRelay({ env, stateFile, sharedWeather, providers: injectedProvide
   const usage = createUsageTracker({ store: usageFile(`${file}.usage.json`), clock });
   const onUsage = (entry) => { if (!stopped) return usage.record(entry); };
   const settingsStore = setupFile(`${file}.setup.json`);
+  function reserveVoiceDesign(spacing) {
+    requireActive();
+    const result = previewReservation(settingsStore.load().voiceDesignAttempts ?? [], clock(), spacing);
+    if (result.attempts) settingsStore.save('voiceDesignAttempts', result.attempts);
+    return result;
+  }
   const setup = createSetup(env, {
     load: settingsStore.load,
     compareVoice(previous, next) {
@@ -217,7 +223,7 @@ function createRelay({ env, stateFile, sharedWeather, providers: injectedProvide
       return true;
     },
     save(kind, value) { requireActive(); return settingsStore.save(kind, value); },
-  }, { fetchImpl, clock, onUsage });
+  }, { fetchImpl, clock, onUsage, reserveVoiceVerification: () => reserveVoiceDesign(60_000) });
   const balanceMonitor = createBalanceMonitor({
     getEnv: async () => (await setup.runtime()).env, fetchImpl, clock, signal: lifetime.signal,
     store: {
@@ -322,6 +328,7 @@ function createRelay({ env, stateFile, sharedWeather, providers: injectedProvide
       stats: { conversations: Number(Boolean(thread)), optedIn: Number(Boolean(thread?.optedIn)) },
       services: {
         voiceDesignPreview: Boolean(username),
+        elevenlabsVoiceSelection: Boolean(username),
         ...(username && { voiceSelection: runtime.status.voice }),
         weather: weatherStatus(state.settings, owner, clock(), providerAvailable),
         outreach: outreachStatus(owner, transports.qq.capabilities?.proactive, thread?.optedIn, state.settings),
@@ -819,12 +826,7 @@ function createRelay({ env, stateFile, sharedWeather, providers: injectedProvide
             method, username, accountHint: req.headers['x-yuban-account'],
             trustedOrigin: (secure || isLoopback(req)) && consoleOriginMatches(req, secure),
             contentType: req.headers['content-type'], readInput: async () => (await readJSON(req)).data,
-            reserve() {
-              requireActive();
-              const result = previewReservation(settingsStore.load().voiceDesignAttempts ?? [], clock());
-              if (result.attempts) settingsStore.save('voiceDesignAttempts', result.attempts);
-              return result;
-            },
+            reserve: reserveVoiceDesign,
             fetchImpl, signal: controller.signal,
           });
           requireActive();

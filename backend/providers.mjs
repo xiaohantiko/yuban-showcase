@@ -76,7 +76,7 @@ async function readAudioBytes(response, limit) {
 }
 
 const speechMarkdown = /\*\*[^*\n]+\*\*|__[^_\n]+__|\[[^\]\n]+\]\([^)\n]+\)|(?:^|\n)\s*(?:#{1,6}\s+|[-*+]\s+|```)|`[^`\n]+`/u;
-function bailianSpeechText(text) {
+function chatSpeechText(text) {
   const spoken = text
     .replace(/([#*0-9])\uFE0F?\u20E3/gu, '$1')
     .replace(/(?<=[\p{Script=Latin}\p{N}])\p{RGI_Emoji}+(?=[\p{Script=Latin}\p{N}])/gv, ' ')
@@ -134,6 +134,43 @@ async function synthesizeBailian({ origin, apiKey, voiceId, text, chatDelivery, 
   if (!validWave(wav)) throw new Error('百炼返回的语音文件无效');
   const size = chatDelivery ? polishBailianWave(wav, text).length : wav.length;
   return { bytes: bytes.subarray(0, size), contentType: 'audio/wav', filename: 'yuban-voice.wav' };
+}
+
+export const akaneVoiceId = '3321Alera3fXjEWjjbAX';
+const elevenDialogueUrl = 'https://api.elevenlabs.io/v1/text-to-dialogue?output_format=wav_24000';
+const elevenModel = 'eleven_v4';
+const elevenErrors = new Map([
+  [401, '请在 ElevenLabs 检查密钥权限、账号额度和社区音色的 API 使用资格。'],
+  [402, '请在 ElevenLabs 检查账号套餐和剩余额度。'],
+  [403, 'ElevenLabs 拒绝访问，请检查密钥权限、账号套餐和 Akane 音色的使用资格。'],
+  [404, 'ElevenLabs 未找到可用的 Akane 音色，请检查音色库。'],
+  [429, 'ElevenLabs 请求过于频繁或已达用量限制，请稍后重试或检查额度。'],
+]);
+export class ElevenLabsSpeechError extends Error {}
+
+export async function synthesizeAkane({ apiKey, text, fetchImpl = fetch, onUsage }) {
+  if (!apiKey?.trim()) throw new ElevenLabsSpeechError('请填写 ElevenLabs API Key。');
+  if (typeof text !== 'string' || !text.trim() || text.length > 600) throw new ElevenLabsSpeechError('语音文本需要 1 至 600 个字符。');
+  return meterModelRequest({ onUsage, model: elevenModel, endpoint: elevenDialogueUrl }, async () => {
+    try {
+      const response = await fetchImpl(new URL(elevenDialogueUrl), {
+        method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(30_000),
+        headers: { 'Content-Type': 'application/json', 'xi-api-key': apiKey.trim() },
+        body: JSON.stringify({ model_id: elevenModel, language_code: 'zh', inputs: [{ voice_id: akaneVoiceId, text }] }),
+      });
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {});
+        throw new ElevenLabsSpeechError(elevenErrors.get(response.status) ?? `ElevenLabs 语音合成失败（HTTP ${response.status}）。`);
+      }
+      const bytes = await readAudioBytes(response, 4_999_999);
+      const wav = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      if (!validWave(wav)) throw new ElevenLabsSpeechError('ElevenLabs 返回的语音文件不完整或格式不正确。');
+      return { bytes, contentType: 'audio/wav', filename: 'yuban-voice.wav' };
+    } catch (error) {
+      if (error instanceof ElevenLabsSpeechError) throw error;
+      throw new ElevenLabsSpeechError('未能从 ElevenLabs 取得完整语音，请稍后重试。');
+    }
+  });
 }
 
 function isHttpLink(value) {
@@ -229,6 +266,11 @@ export function createProviders(env = {}, { fetchImpl = fetch, localAudio, onUsa
   const bailianOrigin = bailianBeijingOrigin(env.BAILIAN_VOICE_WORKSPACE);
   const bailianVoiceAvailable = Boolean(bailianVoiceSelected && bailianOrigin && env.BAILIAN_VOICE_API_KEY?.trim()
     && isDesignedVoiceId(env.BAILIAN_VOICE_ID));
+  const elevenlabsVoiceSelected = env.YUBAN_ELEVENLABS_VOICE_SELECTED === '1';
+  const elevenlabsVoiceAvailable = Boolean(elevenlabsVoiceSelected && env.ELEVENLABS_API_KEY?.trim());
+  let voiceProvider = voiceConfigured ? 'remote' : localAudio ? 'macos' : 'none';
+  if (bailianVoiceSelected) voiceProvider = bailianVoiceAvailable ? 'bailian' : 'none';
+  if (elevenlabsVoiceSelected) voiceProvider = elevenlabsVoiceAvailable ? 'elevenlabs' : 'none';
   const braveKey = env.BRAVE_SEARCH_API_KEY?.trim();
 
   async function complete(system, messages, timeoutMs = 20_000) {
@@ -355,10 +397,9 @@ export function createProviders(env = {}, { fetchImpl = fetch, localAudio, onUsa
     modelId: modelConfigured ? model : undefined,
     searchConfigured: true,
     searchProvider: braveKey ? 'brave' : 'wikipedia',
-    voiceConfigured: bailianVoiceSelected ? bailianVoiceAvailable : voiceConfigured,
-    bailianVoiceSelected, bailianVoiceAvailable, deepseekVoiceAvailable,
-    voiceAvailable: bailianVoiceSelected ? bailianVoiceAvailable : voiceConfigured || Boolean(localAudio),
-    voiceProvider: bailianVoiceSelected ? (bailianVoiceAvailable ? 'bailian' : 'none') : voiceConfigured ? 'remote' : localAudio ? 'macos' : 'none',
+    voiceConfigured: voiceProvider !== 'none' && voiceProvider !== 'macos',
+    bailianVoiceSelected, bailianVoiceAvailable, elevenlabsVoiceSelected, elevenlabsVoiceAvailable, deepseekVoiceAvailable,
+    voiceAvailable: voiceProvider !== 'none', voiceProvider,
 
     async reply({ messages, mode, companionName, companionPersona, memoryContext, ownerName, turnContext, timeContext, weatherContext, voiceDelivery, story = false, strict = false }) {
       const input = messages.findLast((message) => message.role === 'user')?.text?.trim() ?? '';
@@ -428,10 +469,14 @@ export function createProviders(env = {}, { fetchImpl = fetch, localAudio, onUsa
     async audio(text, { useDeepseekVoice = false, transport } = {}) {
       const words = text?.replace(/[（(](?:轻(?:轻)?(?:地|的)?笑(?:了笑|了一声)?|笑(?:了笑|出声|着说)?|压低声音|小声(?:地)?说)[）)]/gu, '');
       if (!words) return null;
-      const chatDelivery = bailianVoiceSelected && transport === 'qq';
-      const input = chatDelivery ? bailianSpeechText(words)
+      const chatDelivery = (bailianVoiceSelected || elevenlabsVoiceSelected) && transport === 'qq';
+      const input = chatDelivery ? chatSpeechText(words)
         : words.replace(/\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)*/gu, '').trim();
       if (!input || input.length > 600) return null;
+      if (elevenlabsVoiceSelected) {
+        if (!elevenlabsVoiceAvailable) return null;
+        return synthesizeAkane({ apiKey: env.ELEVENLABS_API_KEY, text: input, fetchImpl, onUsage });
+      }
       if (bailianVoiceSelected) {
         if (!bailianVoiceAvailable) return null;
         return synthesizeBailian({ origin: bailianOrigin, apiKey: env.BAILIAN_VOICE_API_KEY, voiceId: env.BAILIAN_VOICE_ID,

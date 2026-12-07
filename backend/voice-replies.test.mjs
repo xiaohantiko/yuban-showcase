@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createReply, defaultSettings, mergeSettings, readSettings } from './logic.mjs';
-import { requestedVoice } from './voice-replies.mjs';
+import { greetingVoiceAvailable, requestedVoice, selectedVoice } from './voice-replies.mjs';
 import { visibleSettings } from './weather.mjs';
 
 const at = Date.parse('2026-11-20T16:00:00+08:00');
@@ -123,6 +123,20 @@ test('mixed mode alternates confirmed ordinary turns, including short replies an
   }
   assert.equal((await turn('怎么啦', { settings: mixed, messages: [],
     providers: { ...providers, deepseekVoiceAvailable: true, bailianVoiceAvailable: false } })).voice, undefined);
+});
+
+test('Akane handles opted-in mixed QQ replies and greetings using only the selected voice', async () => {
+  const mixed = mergeSettings(settings, { useDeepseekVoice: true, voiceReplyMode: 'mixed', greetingVoice: true });
+  const providers = { elevenlabsVoiceSelected: true, elevenlabsVoiceAvailable: true, deepseekVoiceAvailable: true };
+  assert.equal(selectedVoice(providers, mixed), 'elevenlabs');
+  assert.equal(greetingVoiceAvailable(providers, mixed), true);
+  const reply = await turn('你好！', { settings: mixed, providers, messages: [] });
+  assert.equal(reply.voice, true);
+  assert.equal((await turn('好呀', { settings: mixed, providers, messages: [{ ...reply, voiceDelivered: true }] })).voice, undefined);
+  providers.elevenlabsVoiceAvailable = false;
+  assert.equal(selectedVoice(providers, mixed), 'none');
+  assert.equal(greetingVoiceAvailable(providers, mixed), false);
+  assert.equal((await turn('你好！', { settings: mixed, providers, messages: [] })).voice, undefined);
 });
 
 test('a QQ voice request grounds model capabilities and retains the actual question even after a false refusal', async () => {

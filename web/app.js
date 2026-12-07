@@ -978,6 +978,16 @@ function closeVoiceDesign() {
   feedback('voice-design-feedback', '');
 }
 $('voice-design').addEventListener('toggle', () => { if (!$('voice-design').open) closeVoiceDesign(); });
+function clearAkaneForm() {
+  $('elevenlabs-voice-form').reset();
+  feedback('elevenlabs-voice-feedback', '');
+}
+$('elevenlabs-voice').addEventListener('toggle', () => { if (!$('elevenlabs-voice').open) clearAkaneForm(); });
+function closeVoicePanels() {
+  closeVoiceDesign();
+  $('elevenlabs-voice').open = false;
+  clearAkaneForm();
+}
 $('voice-design-copy').addEventListener('click', () => copyCodeBlock('voice-design-id', '已复制百炼音色 ID'));
 $('voice-design-audio').addEventListener('error', () => {
   if (voiceDesignUrl && $('voice-design-audio').currentSrc === voiceDesignUrl) {
@@ -1027,36 +1037,61 @@ $('voice-design-form').addEventListener('submit', async event => {
 });
 
 let voiceSelectionPending = false;
-async function selectQQVoice(enabled) {
+function selectedVoiceProvider(selection) {
+  return selection?.enabled ? selection.provider || 'bailian' : '';
+}
+async function selectQQVoice(enabled, provider = 'bailian') {
   const account = accountUsername();
   if (voiceSelectionPending || !account || !state?.services?.voiceSelection) return;
+  const akane = provider === 'elevenlabs';
+  if (akane && state.services.elevenlabsVoiceSelection !== true) return;
+  if (!enabled && selectedVoiceProvider(state.services.voiceSelection) !== provider) return;
+  const formId = akane ? 'elevenlabs-voice' : 'voice-selection';
+  const panel = $(akane ? 'elevenlabs-voice' : 'voice-design');
+  if (!window.isSecureContext || !panel.open) return;
+  const resultId = formId + '-feedback';
   const payload = { enabled };
   if (enabled) {
-    payload.voiceId = $('voice-selection-id').value.trim();
-    payload.apiKey = $('voice-selection-key').value.trim();
-    payload.workspaceId = $('voice-design-workspace').value.trim();
-    $('voice-selection-key').value = '';
+    const key = $(formId + '-key');
+    payload.apiKey = key.value.trim();
+    key.value = '';
+    if (!payload.apiKey) {
+      feedback(resultId, '请填写语音服务的 API 密钥。', 'error');
+      key.focus();
+      return;
+    }
+    if (akane) payload.provider = 'elevenlabs';
+    else {
+      payload.voiceId = $('voice-selection-id').value.trim();
+      payload.workspaceId = $('voice-design-workspace').value.trim();
+    }
   }
   voiceSelectionPending = true;
-  $('voice-selection-apply').disabled = $('voice-selection-off').disabled = true;
-  feedback('voice-selection-feedback', enabled ? '正在验证并启用这个音色…' : '正在停用定制音色…');
+  const buttons = ['voice-selection-apply', 'voice-selection-off', 'elevenlabs-voice-apply', 'elevenlabs-voice-off'].map($);
+  buttons.forEach(button => { button.disabled = true; });
+  feedback(resultId, enabled ? '正在验证并启用这个音色…' : '正在停用这个音色…');
   try {
     const status = await request('/api/voice/selection', 'POST', payload);
     if (account !== accountUsername()) return;
-    state.services.voiceSelection = status;
+    render({ ...state, services: { ...state.services, voiceSelection: status, voice: selectedVoiceProvider(status) || 'none' } });
     await refresh();
-    if (account === accountUsername() && $('voice-design').open) {
-      feedback('voice-selection-feedback', enabled ? '已启用。下次 QQ 发语音时会使用这个声音。' : '已停用，QQ 将按原先的语音设置回复。', 'success');
+    if (account === accountUsername() && panel.open) {
+      feedback(resultId, enabled ? '已启用。下次 QQ 发语音时会使用这个声音。' : '已停用这个音色。', 'success');
     }
   } catch (err) {
-    if (account === accountUsername() && $('voice-design').open) feedback('voice-selection-feedback', err.message, 'error');
+    if (!err.status && account === accountUsername()) await refresh();
+    if (account === accountUsername() && panel.open) {
+      feedback(resultId, err.status ? err.message : '未收到保存回执。请先核对当前音色，再决定是否重试。', 'error');
+    }
   } finally {
     voiceSelectionPending = false;
-    $('voice-selection-apply').disabled = $('voice-selection-off').disabled = false;
+    buttons.forEach(button => { button.disabled = false; });
   }
 }
 $('voice-selection-form').addEventListener('submit', event => { event.preventDefault(); void selectQQVoice(true); });
 $('voice-selection-off').addEventListener('click', () => { void selectQQVoice(false); });
+$('elevenlabs-voice-form').addEventListener('submit', event => { event.preventDefault(); void selectQQVoice(true, 'elevenlabs'); });
+$('elevenlabs-voice-off').addEventListener('click', () => { void selectQQVoice(false, 'elevenlabs'); });
 
 function activeRoute() {
   const key = location.hash.slice(1);
@@ -1066,7 +1101,7 @@ function activeRoute() {
 }
 function navigate() {
   const current = activeRoute();
-  if (current !== 'greetings') closeVoiceDesign();
+  if (current !== 'greetings') closeVoicePanels();
   for (const name of Object.keys(routes)) $(name).hidden = current !== name;
   for (const link of document.querySelectorAll('[data-route]')) {
     if (link.dataset.route === current) link.setAttribute('aria-current', 'page');
@@ -1097,8 +1132,9 @@ async function request(path, method = 'GET', body, controller = new AbortControl
     return await bridge.postMessage({ path, method, ...(body !== undefined ? { body } : {}) });
   }
   const voicePreview = path === '/api/voice/design-preview';
+  const voiceSelection = path === '/api/voice/selection';
   const initializing = path === '/api/state' && !state;
-  const timeout = setTimeout(() => controller.abort(), voicePreview ? 240_000 : initializing ? 12_000 : 25_000);
+  const timeout = setTimeout(() => controller.abort(), voicePreview ? 240_000 : voiceSelection ? 60_000 : initializing ? 12_000 : 25_000);
   const headers = new Headers();
   const username = accountUsername();
   if (body !== undefined) headers.set('Content-Type', 'application/json');
@@ -1107,7 +1143,7 @@ async function request(path, method = 'GET', body, controller = new AbortControl
     const response = await fetch(path, {
       method,
       headers,
-      ...(voicePreview && { cache: 'no-store', redirect: 'error' }),
+      ...((voicePreview || voiceSelection) && { cache: 'no-store', redirect: 'error' }),
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
       signal: controller.signal,
     });
@@ -1141,7 +1177,7 @@ function readState() {
 function goToLogin() {
   if (redirectingToLogin) return;
   redirectingToLogin = true;
-  closeVoiceDesign();
+  closeVoicePanels();
   document.body.hidden = true;
   location.replace('/login');
 }
@@ -1603,10 +1639,29 @@ function render(next) {
   const canDesignVoice = Boolean(account && services.voiceDesignPreview === true && window.isSecureContext);
   $('voice-design').hidden = !canDesignVoice;
   const selection = services.voiceSelection;
+  const activeProvider = selectedVoiceProvider(selection);
+  const usingAkane = activeProvider === 'elevenlabs';
+  const usingBailian = activeProvider === 'bailian';
+  const activeBadge = selection?.needsRecovery ? '需要重新授权' : '使用中';
+  for (const [id, selected] of [['elevenlabs-voice-badge', usingAkane], ['voice-selection-badge', usingBailian]]) {
+    $(id).hidden = !selected;
+    if (selected) badge(id, activeBadge, selection.needsRecovery ? 'neutral' : 'success');
+  }
+  const canSelectAkane = Boolean(account && window.isSecureContext && selection && services.elevenlabsVoiceSelection === true);
+  $('elevenlabs-voice-form').hidden = !canSelectAkane;
+  $('elevenlabs-voice-off').hidden = !usingAkane;
+  $('elevenlabs-voice-status').textContent = !account ? '连接云端并登录后可启用 Akane。'
+    : !window.isSecureContext ? '请通过 HTTPS 打开管理台后授权。'
+    : !canSelectAkane ? '请将云端服务更新到支持 ElevenLabs 的版本。'
+    : usingAkane
+    ? selection.needsRecovery ? 'Akane 需要重新授权，QQ 暂时发送文字。' : 'QQ 正在使用 Akane。'
+    : usingBailian ? 'QQ 当前选用百炼音色。验证成功后切换到 Akane。' : '验证成功后，聊天和问候将按你的回复设置使用 Akane。';
+  if (!canSelectAkane) clearAkaneForm();
   $('voice-selection-form').hidden = !canDesignVoice || !selection;
-  $('voice-selection-off').hidden = !selection?.enabled;
-  $('voice-selection-status').textContent = selection?.needsRecovery ? '当前定制音色需要重新授权，QQ 暂时发送文字。'
-    : selection?.enabled ? 'QQ 当前使用的百炼音色：' + selection.voiceId : '可选用本次试听或之前在宇伴生成的声音。';
+  $('voice-selection-off').hidden = !usingBailian;
+  $('voice-selection-status').textContent = usingBailian && selection.needsRecovery ? '当前百炼音色需要重新授权，QQ 暂时发送文字。'
+    : usingBailian ? 'QQ 当前使用的百炼音色：' + selection.voiceId
+    : usingAkane ? 'QQ 当前选用 Akane。在这里填入百炼音色 ID 和密钥即可切换。' : '可选用本次试听或之前在宇伴生成的声音。';
   if (!canDesignVoice && $('voice-design').open) closeVoiceDesign();
   $('environment').lastChild.textContent = cloud ? '云端控制台' : desktopPreview ? '离线预览' : '本地预览';
   $('sidebar-status').textContent = cloud ? '云端服务' : '控制台';
@@ -1648,7 +1703,7 @@ function render(next) {
   showAIAddress(scoped || cloud || aiEnabled ? aiURL : '', aiAvailable);
   badge('search-status', ({ wikipedia: '维基百科', brave: '网页搜索', configured: '已配置' })[services.search] || '待配置', services.search === 'none' ? 'neutral' : 'success');
   const deepseekUnavailable = !selection?.enabled && settings.useDeepseekVoice === true && services.deepseekVoiceAvailable !== true;
-  const voice = !deepseekUnavailable && ({ remote: '云端语音合成已配置', macos: '服务器本机语音合成已配置', deepseek: 'DeepSeek 海星语音已配置', bailian: '正在使用百炼定制音色' })[services.voice];
+  const voice = !deepseekUnavailable && ({ remote: '云端语音合成已配置', macos: '服务器本机语音合成已配置', deepseek: 'DeepSeek 海星语音已配置', bailian: '正在使用百炼定制音色', elevenlabs: '正在使用 ElevenLabs 的 Akane' })[services.voice];
   const deepseekAvailable = services.deepseekVoiceAvailable === true;
   const deepseekAuthorized = settings.useDeepseekVoice === true;
   $('deepseek-voice-consent-row').hidden = Boolean(selection?.enabled) || (!deepseekAvailable && !deepseekAuthorized);
@@ -1658,7 +1713,7 @@ function render(next) {
   $('voice-mixed').disabled = !selection;
   let voiceStatus = voice ? voice + '。' : '语音合成尚未配置，当前会发文字。';
   if (!voice && !selection?.enabled && deepseekAvailable) voiceStatus = '当前 DeepSeek 接口支持语音。授权前仍会发文字。';
-  if (selection?.needsRecovery) voiceStatus = '百炼定制音色需要重新授权，当前会发文字。';
+  if (selection?.needsRecovery) voiceStatus = (usingAkane ? 'ElevenLabs 的 Akane' : '百炼定制音色') + '需要重新授权，当前会发文字。';
   else if (!selection?.enabled && deepseekAuthorized && !deepseekAvailable) voiceStatus = '已保留 DeepSeek 语音授权。当前聊天接口不适用，暂时发文字。';
   $('voice-service-status').textContent = voiceStatus + (legacyVoice ? '升级云端服务后可选「偶尔发语音」。' : '');
   $('quick-greet').setAttribute('aria-checked', String(settings.enabled));
@@ -1716,7 +1771,7 @@ $('logout').addEventListener('click', async (event) => {
   if (button.hidden || button.disabled) return;
   button.disabled = true;
   button.textContent = '正在退出…';
-  closeVoiceDesign();
+  closeVoicePanels();
   try {
     await request('/api/auth/logout', 'POST', {});
     goToLogin();
@@ -1916,7 +1971,7 @@ document.addEventListener('visibilitychange', () => {
   if (route === 'usage') void loadUsage();
 });
 window.addEventListener('pagehide', () => {
-  closeVoiceDesign();
+  closeVoicePanels();
   if (accountUsername()) document.body.hidden = true;
 });
 window.addEventListener('pageshow', (event) => {

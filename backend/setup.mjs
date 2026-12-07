@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } f
 import { bailianVoiceModel, isDesignedVoiceId, bailianBeijingOrigin, readProviderJson } from './bailian-voice-preview.mjs';
 import { chatCompletionBody } from './model-request.mjs';
 import { meterModelRequest } from './usage.mjs';
+import { akaneVoiceId, ElevenLabsSpeechError, synthesizeAkane } from './providers.mjs';
 
 export const setupRoute = '/api/setup';
 export const setupModelRoute = `${setupRoute}/model`;
@@ -130,7 +131,7 @@ async function verify(kind, value, fetchImpl, onUsage) {
   }
 }
 
-export function createSetup(env, store, { fetchImpl = fetch, clock = Date.now, onUsage } = {}) {
+export function createSetup(env, store, { fetchImpl = fetch, clock = Date.now, onUsage, reserveVoiceVerification } = {}) {
   const key = keyFor(env.YUBAN_ADMIN_TOKEN);
   const canSave = Boolean(key);
 
@@ -140,16 +141,19 @@ export function createSetup(env, store, { fetchImpl = fetch, clock = Date.now, o
     const qq = decrypt('qq', records.qq, key);
     const voiceSelected = Boolean(records.voice && !records.voice.startsWith('off.'));
     const voice = voiceSelected ? decrypt('voice', records.voice, key) : null;
+    const elevenlabsSelected = voice?.provider === 'elevenlabs';
     const modelSource = records.model !== undefined ? 'console' : env.AI_BASE_URL || env.AI_MODEL ? 'environment' : 'none';
     const qqSource = records.qq !== undefined ? 'console' : env.QQ_APP_ID || env.QQ_CLIENT_SECRET ? 'environment' : 'none';
     const modelNeedsRecovery = modelSource === 'console' && !model;
     const qqNeedsRecovery = qqSource === 'console' && !qq;
     const runtimeEnv = {
       ...env,
-      YUBAN_BAILIAN_VOICE_SELECTED: voiceSelected ? '1' : undefined,
-      BAILIAN_VOICE_API_KEY: voice?.apiKey,
-      BAILIAN_VOICE_WORKSPACE: voice?.workspaceId,
-      BAILIAN_VOICE_ID: voice?.voiceId,
+      YUBAN_BAILIAN_VOICE_SELECTED: voiceSelected && !elevenlabsSelected ? '1' : undefined,
+      BAILIAN_VOICE_API_KEY: elevenlabsSelected ? undefined : voice?.apiKey,
+      BAILIAN_VOICE_WORKSPACE: elevenlabsSelected ? undefined : voice?.workspaceId,
+      BAILIAN_VOICE_ID: elevenlabsSelected ? undefined : voice?.voiceId,
+      YUBAN_ELEVENLABS_VOICE_SELECTED: elevenlabsSelected ? '1' : undefined,
+      ELEVENLABS_API_KEY: elevenlabsSelected ? voice.apiKey : undefined,
       AI_BASE_URL: modelSource === 'console' ? model?.baseUrl : env.AI_BASE_URL,
       AI_MODEL: modelSource === 'console' ? model?.model : env.AI_MODEL,
       AI_API_KEY: modelSource === 'console' ? model?.apiKey : env.AI_API_KEY,
@@ -167,7 +171,8 @@ export function createSetup(env, store, { fetchImpl = fetch, clock = Date.now, o
       voiceRevision: records.voice ?? null,
       status: {
         canSave,
-        voice: { enabled: voiceSelected, voiceId: voice?.voiceId ?? null, needsRecovery: voiceSelected && !voice },
+        voice: { enabled: voiceSelected, voiceId: voice?.voiceId ?? null, needsRecovery: voiceSelected && !voice,
+          ...(elevenlabsSelected && { provider: 'elevenlabs' }) },
         model: {
           configured: Boolean(baseUrl && configuredSecret(runtimeEnv.AI_MODEL)), source: modelSource,
           baseUrl: modelBases.has(baseUrl) ? baseUrl : null, model: runtimeEnv.AI_MODEL || null,
@@ -208,6 +213,24 @@ export function createSetup(env, store, { fetchImpl = fetch, clock = Date.now, o
     if (input.enabled === false && Object.keys(input).length === 1) {
       // A fresh marker also invalidates verifications already in flight.
       next = 'off.' + randomBytes(12).toString('hex');
+    } else if (input.provider === 'elevenlabs') {
+      const apiKey = typeof input.apiKey === 'string' ? input.apiKey.trim() : '';
+      if (input.enabled !== true || Object.keys(input).some(k => !['enabled', 'provider', 'apiKey'].includes(k)) || !validSecret(apiKey)) {
+        fail(400, '启用 Akane 需要当前账号的 ElevenLabs API Key。');
+      }
+      const saved = decrypt('voice', previous, key);
+      if (saved?.provider === 'elevenlabs' && saved.voiceId === akaneVoiceId && saved.apiKey === apiKey) {
+        return (await runtime()).status.voice;
+      }
+      if (!reserveVoiceVerification) fail(503, '暂时无法验证音色，请稍后再试。');
+      const { retryAfter } = await reserveVoiceVerification();
+      if (retryAfter) throw Object.assign(new Error(`验证过于频繁，请在 ${retryAfter} 秒后重试。`), { status: 429, retryAfter });
+      try {
+        await synthesizeAkane({ apiKey, text: '听得到吗？这是一条语音测试。', fetchImpl, onUsage });
+      } catch (error) {
+        fail(502, error instanceof ElevenLabsSpeechError ? error.message : '未能验证 Akane，请检查 ElevenLabs 账号权限和额度。');
+      }
+      next = encrypt('voice', { provider: 'elevenlabs', apiKey, voiceId: akaneVoiceId }, key);
     } else {
       if (input.enabled !== true || Object.keys(input).some(k => !['enabled', 'voiceId', 'apiKey', 'workspaceId'].includes(k))) {
         fail(400, '请选择要启用或停用的百炼音色。');

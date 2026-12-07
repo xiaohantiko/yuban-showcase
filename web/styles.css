@@ -135,6 +135,6 @@ dialog{max-width:min(520px,calc(100% - 32px));border:1px solid var(--line);borde
 #care-consent h2 { font-size: 21px; }
 #care-detail { margin: 12px 0; }
 #care-consent .plugin-buttons { justify-content: flex-end; padding: 16px 0 0; }
-#voice-design { margin-top: 14px; }
-#voice-design-form { padding: 0; }
+#voice-design, #elevenlabs-voice { margin-top: 14px; }
+#voice-design-form, #elevenlabs-voice-form { padding: 0; }
 #voice-design-audio { max-width: 100%; margin-top: 8px; }

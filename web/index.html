@@ -115,7 +115,7 @@
                 <summary>语音回复怎么接入</summary>
                 <p id="setup-provider-voice" aria-live="polite"></p>
                 <a id="setup-provider-voice-docs" class="link guide-link" target="_blank" rel="noreferrer" hidden>查看官方语音文档</a>
-                <p>到「主动问候 → 聊天回复方式」选择文字或语音。使用官方 DeepSeek 时可按需授权海星语音，也可以使用部署者已配置的语音服务。</p>
+                <p>语音可以单独选服务商。到<a class="link" href="#greetings">主动问候的语音设置</a>可启用 ElevenLabs 的 Akane、百炼定制音色或已接入的 DeepSeek 海星，并选择文字和语音穿插回复。</p>
               </details>
             </div>
           </details>
@@ -315,8 +315,22 @@
         </div>
         <div class="form-footer"><span id="opted-in">—</span><button class="button primary" type="submit">保存设置</button></div>
       </form>
+      <details id="elevenlabs-voice" class="card ai-card">
+        <summary>使用 Akane 的声音（ElevenLabs） <span id="elevenlabs-voice-badge" class="badge" hidden></span></summary>
+        <p>Akane 是轻柔舒缓的日语女声，可以用普通话朗读。<a class="link" href="https://elevenlabs.io/app/voice-library?voiceId=3321Alera3fXjEWjjbAX" target="_blank" rel="noopener noreferrer">查看音色</a></p>
+        <p id="elevenlabs-voice-status" role="status">连接云端并登录后可启用 Akane。</p>
+        <div class="setup-actions"><a class="link" href="https://elevenlabs.io/app/developers/api-keys" target="_blank" rel="noopener noreferrer">获取密钥</a><a class="link" href="https://elevenlabs.io/app/subscription/api" target="_blank" rel="noopener noreferrer">充值或管理套餐</a></div>
+        <form id="elevenlabs-voice-form" class="member-feedback-form" autocomplete="off" hidden>
+          <label for="elevenlabs-voice-key">ElevenLabs API 密钥</label>
+          <input id="elevenlabs-voice-key" type="password" required maxlength="512" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="elevenlabs-voice-terms">
+          <small id="elevenlabs-voice-terms">QQ 调用这款社区音色需要 ElevenLabs 付费套餐。验证会合成一句中文，按该账号的价格计费。成功后，宇伴为当前账号加密保存密钥，并将需要朗读的回复发给 ElevenLabs。</small>
+          <div><button type="submit" id="elevenlabs-voice-apply" class="button primary">验证并启用 Akane</button>
+            <button type="button" id="elevenlabs-voice-off" class="button subtle" hidden>停用 Akane</button></div>
+        </form>
+        <p id="elevenlabs-voice-feedback" class="setup-feedback" role="status"></p>
+      </details>
       <details id="voice-design" class="card ai-card" hidden>
-        <summary>用文字设计声音（百炼）</summary>
+        <summary>用文字设计声音（百炼） <span id="voice-selection-badge" class="badge" hidden></span></summary>
         <p>百炼会收到你填写的声音描述和台词，成功后在你的百炼账号免费创建一个音色。每个宇伴账号每 15 秒可提交一次，24 小时最多 12 次。反复播放同一段试听不占次数。<a class="link" href="https://help.aliyun.com/zh/model-studio/voice-design-user-guide" target="_blank" rel="noopener noreferrer">查看百炼说明</a></p>
         <form id="voice-design-form" class="member-feedback-form" autocomplete="off">
           <label for="voice-design-key">百炼 API 密钥（仅本次使用，提交后清空）</label>
