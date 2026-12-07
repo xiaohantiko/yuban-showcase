@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createReply, defaultSettings, mergeSettings, readSettings } from './logic.mjs';
-import { greetingVoiceAvailable, requestedVoice, selectedVoice } from './voice-replies.mjs';
+import { greetingVoiceAvailable, requestedVoice, requestedVoiceMode, selectedVoice, voiceModePatch } from './voice-replies.mjs';
 import { visibleSettings } from './weather.mjs';
 
 const at = Date.parse('2026-11-20T16:00:00+08:00');
@@ -34,6 +34,23 @@ test('voice settings migrate the existing switch and require explicit account co
   assert.throws(() => mergeSettings(settings, { useDeepseekVoice: 1 }), /开关/u);
   assert.throws(() => mergeSettings(settings, { voiceReplyMode: 'sometimes' }), /语音/u);
   assert.throws(() => mergeSettings(settings, { voiceReplies: 'false' }), /语音/u);
+});
+
+test('conversation format switches are distinct from one-turn requests and quoted speech', () => {
+  const examples = {
+    voice: ['之后都用语音', '从现在开始一直用语音跟我聊吧', '小晴：以后用语音回复我', '那我们语音聊吧', '切换到语音模式'],
+    text: ['我们还是打字聊吧', '算了，接下来就打字吧', '姐姐，之后不用再发语音了', '咱们用文字聊天吧', '切换到文字模式'],
+    unchanged: ['语音讲讲你喜欢的电影', '用语音说一句晚安', '这条打字回我', '以后都用语音说晚安', '他刚才说：“之后都用语音。”', '以后用语音有什么好处？'],
+  };
+  for (const [mode, phrases] of Object.entries(examples)) {
+    for (const phrase of phrases) assert.equal(requestedVoiceMode(phrase, '小晴'), mode === 'unchanged' ? undefined : mode, phrase);
+  }
+  assert.deepEqual(voiceModePatch({ outreachMode: 'daily', voiceReplyMode: 'mixed' }, 'text'),
+    { voiceReplyMode: 'text', voiceReplies: false, greetingVoice: true });
+  assert.deepEqual(voiceModePatch({ outreachMode: 'daily', voiceReplyMode: 'text' }, 'voice'),
+    { voiceReplyMode: 'voice', voiceReplies: true, greetingVoice: false });
+  assert.deepEqual(voiceModePatch({ outreachMode: 'daily', greetingVoice: true, voiceReplyMode: 'voice' }, 'text'),
+    { voiceReplyMode: 'text', voiceReplies: false });
 });
 
 test('explicit format requests take precedence in every mode and a question about audio stays text', async () => {

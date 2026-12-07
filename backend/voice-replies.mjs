@@ -14,6 +14,45 @@ const formatQuestion = /^(?:(?:你)?(?:可以|能不能|可不可以|方便|能)
 const quotedWords = /“[^”]*(?:”|$)|「[^」]*(?:」|$)|『[^』]*(?:』|$)|‘[^’]*(?:’|$)|"[^"]*(?:"|$)/gu;
 const spokenToMe = /^(?:我(?:想|想让|想请)你|(?:请|麻烦)你?|你)?(?:可不可以|能不能|可以|能)?(?:给我|帮我)?用语音(?:来)?(?:跟我|和我|对我|给我|陪我)?(?:说|聊|讲|念|读|道)(?!了|过|的(?:话|那|这))/u;
 const familyAddress = /^(?:姐姐|哥哥|妹妹|弟弟|亲爱的|宝贝)[啊呀]?\s*/u;
+
+const switchLead = /^(?:(?:好[啦了]?|那|算了)[，,、\s]*)?(?:我们|咱们|你)?(?:可不可以|能不能|可以|能|请|麻烦你)?[，,、\s]*/u;
+const switchTime = /^(?:从现在(?:起|开始)?|从今天(?:起|开始)|从今以后|今后|以后|之后|接下来|往后|后面)[，,、\s]*/u;
+const switchCue = /^(?:(?:还是|改(?:用|成|回|为)|切(?:换)?(?:到|成|回)|换(?:用|成|回)|都|就|只|一直)[，,、\s]*)+/u;
+const voiceChoice = /^(?:给我)?(?:用语音|发语音|语音)(?:来)?(?:(?:跟我|和我|给我)?(?:聊天|聊|回复我?|回我?|回答|说话|说)|模式)?(?:就好|就行|可以吗|好不好|好吗|行吗|吧|呀|了)?$/u;
+const textChoice = /^(?:(?:打字|用文字|发文字|文字)(?:来)?(?:(?:跟我|和我|给我)?(?:聊天|聊|回复我?|回我?|回答|说话|说)|模式)?|(?:别|不要|不用)(?:再)?(?:发|用)?语音)(?:就好|就行|可以吗|好不好|好吗|行吗|吧|呀|了)?$/u;
+const chatChoice = /^(?:用语音|语音|打字|用文字|文字)(?:来)?聊(?:天)?(?:吧|好不好|好吗|行吗|可以吗)$/u;
+
+// Persist only a standalone change of the conversation's mode. An instruction
+// attached to a question, quote or particular utterance stays a one-turn choice.
+export function requestedVoiceMode(text, companionName = '') {
+  let phrase = text.trim();
+  if (companionName && phrase.startsWith(companionName)) phrase = phrase.slice(companionName.length);
+  else phrase = phrase.replace(familyAddress, '');
+  phrase = phrase.replace(/^[，,、：:\s]+|[。！？!?~～\s]+$/gu, '').replace(switchLead, '');
+  const scoped = phrase.replace(switchTime, '').replace(switchCue, '');
+  if (phrase === scoped && !chatChoice.test(phrase)) return undefined;
+  if (voiceChoice.test(scoped)) return 'voice';
+  if (textChoice.test(scoped)) return 'text';
+  return undefined;
+}
+
+export function voiceModePatch(settings, mode) {
+  const wasVoice = voiceModeFor(settings) !== 'text';
+  const voiceReplies = mode === 'voice';
+  return {
+    voiceReplyMode: mode, voiceReplies,
+    // Preserve the effective preference for older daily schedules that
+    // inferred their delivery format from the chat setting.
+    ...(settings?.outreachMode === 'daily' && typeof settings.greetingVoice !== 'boolean' && wasVoice !== voiceReplies
+      ? { greetingVoice: wasVoice } : {}),
+  };
+}
+
+export function voiceModeConfirmation(mode, available) {
+  if (mode === 'text') return '好，那我们接下来打字聊。';
+  return available ? '好呀，接下来我就用语音跟你聊。' : '好，已经切到语音模式。语音服务还没接好，我先打字回你。';
+}
+
 export function requestedVoice(text, companionName = '') {
   const direct = text.replace(quotedWords, ' ');
   const preference = direct.replace(/(?:别|不要|不用|不想)(?:再|用|发|看)?(?:文字|打字)(?:回复)?/gu, '');

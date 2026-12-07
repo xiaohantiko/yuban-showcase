@@ -1,4 +1,4 @@
-import { greetingVoiceAvailable, selectedVoice, voiceAvailableFor } from './voice-replies.mjs';
+import { greetingVoiceAvailable, requestedVoiceMode, selectedVoice, voiceAvailableFor, voiceModeConfirmation, voiceModePatch } from './voice-replies.mjs';
 import { confirmedHistory, dueGreeting } from './greeting-schedule.mjs';
 import { createWeather, setWeatherGrant, visibleSettings, weatherGrantFor, weatherPermissionCurrent, weatherStatus } from './weather.mjs';
 import { voiceDesignRoute, voiceDesignResponse, voiceSelectionRoute, voiceSelectionResponse, previewReservation } from './voice-design-route.mjs';
@@ -432,13 +432,15 @@ function createRelay({ env, stateFile, sharedWeather, providers: injectedProvide
       await sendBalanceNotice();
     } catch { /* A balance check must never stop chat or the scheduler. */ }
   }
-  function commitEvent(seenKey, { key, thread, owner = state.owner, ownerClaim = state.ownerClaim } = {}) {
+  function commitEvent(seenKey, { key, thread, owner = state.owner, ownerClaim = state.ownerClaim, settings = state.settings } = {}) {
     const previousOwner = state.owner;
     const previousClaim = state.ownerClaim;
+    const previousSettings = state.settings;
     const previousThread = key ? state.channels[key] : null;
     if (key) state.channels[key] = thread;
     state.owner = owner;
     state.ownerClaim = ownerClaim;
+    state.settings = settings;
     state.seen.push(seenKey);
     const expired = state.seen.splice(0, Math.max(0, state.seen.length - 2048));
     try { save(); }
@@ -447,6 +449,7 @@ function createRelay({ env, stateFile, sharedWeather, providers: injectedProvide
       state.seen.unshift(...expired);
       state.owner = previousOwner;
       state.ownerClaim = previousClaim;
+      state.settings = previousSettings;
       if (key) {
         if (previousThread) state.channels[key] = previousThread;
         else delete state.channels[key];
@@ -466,10 +469,10 @@ function createRelay({ env, stateFile, sharedWeather, providers: injectedProvide
     seen.add(seenKey);
     let committed = false;
     const commit = (changes) => { commitEvent(seenKey, changes); committed = true; };
-    async function notice(text, kind, owner) {
+    async function notice(text, kind, owner, detail = kind === 'owner' ? '已返回主人设置结果' : '已提示需要授权') {
       try {
         if (await push(runtime, transport, parsed.target, newMessage('assistant', text), { owner })) {
-          log(transport, kind, 'ok', kind === 'owner' ? '已返回主人设置结果' : '已提示需要授权');
+          log(transport, kind, 'ok', detail);
         }
       } catch (err) { log(transport, kind, 'error', transportError(err)); }
     }
@@ -509,6 +512,13 @@ function createRelay({ env, stateFile, sharedWeather, providers: injectedProvide
           const renamed = { ...owner, name: ownerCommand.name };
           commit({ owner: renamed });
           return notice(`好呀，以后就叫你${renamed.name}。`, 'owner', renamed);
+        }
+        const voiceMode = transport === 'qq' && !parsed[STORY_FLUSH] && requestedVoiceMode(text, state.settings.companionName);
+        if (voiceMode) {
+          const settings = state.settings.voiceReplyMode === voiceMode
+            ? state.settings : mergeSettings(state.settings, voiceModePatch(state.settings, voiceMode), clock());
+          commit({ settings });
+          return notice(voiceModeConfirmation(voiceMode, voiceAvailableFor(providers, settings)), 'voice-mode', owner, '已确认聊天回复方式');
         }
 
         const key = channelKey(owner);

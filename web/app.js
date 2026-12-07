@@ -19,9 +19,9 @@ const desktopPreview = macPreview || location.origin === 'https://yuban-preview.
 const legacyEndpoints = { qqWebhook: '/api/qq/webhook', aiReply: '/api/ai/reply', gptSchema: '/api/gpt/openapi.json' };
 let state;
 let initialStateRequest;
-let dirty = false;
-let deepseekVoiceEdited = false;
-let greetingVoiceEdited = false;
+const editedGreetingSettings = new Map();
+let greetingEditVersion = 0;
+let greetingSettingsSaving = false;
 let companionDirty = false;
 let companionSaving = false;
 let dshSaving = false;
@@ -1123,7 +1123,7 @@ function navigate() {
   if (current !== 'usage') ++usageRequestId;
   if (current === 'admin') return void loadAdmin();
   if (current === 'usage') return void loadUsage();
-  if (!state || ['activity', 'ai', 'persona', 'overview', 'companionship'].includes(current)) void refresh();
+  if (!state || ['activity', 'ai', 'persona', 'overview', 'companionship', 'greetings'].includes(current)) void refresh();
 }
 async function request(path, method = 'GET', body, controller = new AbortController()) {
   if (macPreview) {
@@ -1589,20 +1589,22 @@ function renderTimeZone(savedZone) {
   const zones = new Map([[beijing, '北京时间']]);
   if (device && device !== beijing) zones.set(device, `当前设备（${device}）`);
   if (!zones.has(current)) zones.set(current, `已保存（${current}）`);
-  select.replaceChildren(...Array.from(zones, ([value, label]) => new Option(label, value)));
-  select.value = current;
+  if (select.options.length !== zones.size || [...select.options].some(option => zones.get(option.value) !== option.text)) {
+    select.replaceChildren(...Array.from(zones, ([value, label]) => new Option(label, value)));
+  }
+  if (select.value !== current) select.value = current;
 }
 function syncGreetingForm() {
   const voiceHelp = {
-    text: '平时发文字。想听语音时，可以在 QQ 单独提出来。',
+    text: '默认发文字，单条也可以指定语音。',
     occasionally: '平时以文字为主。聊到晚安、安慰或好消息时，伙伴偶尔会发一小段语音。',
     mixed: '日常闲聊大约一半用语音回复。想单独听语音或看文字，可以直接在 QQ 里说。',
-    voice: '合适的闲聊优先发语音。你也可以在 QQ 说这条想看文字。',
+    voice: '日常聊天用语音，单条可以指定发文字。语音发送失败时会发文字。',
   };
   $('voice-mode-help').textContent = voiceHelp[field('voiceReplyMode').value] + ' 资料查询发文字。';
   const daily = field('outreachMode').value === 'daily';
   const manual = field('outreachMode').value === 'manual';
-  if (!greetingVoiceEdited && state?.settings?.greetingVoice == null) {
+  if (!editedGreetingSettings.has('greetingVoice') && state?.settings?.greetingVoice == null) {
     field('greetingVoice').checked = daily && field('voiceReplyMode').value !== 'text';
   }
   $('fixed-delay-row').hidden = !manual;
@@ -1720,19 +1722,16 @@ function render(next) {
   $('quick-greet').disabled = false;
   $('greet-summary').textContent = settings.enabled ? outreachSummary(settings) : '主动问候已暂停';
   $('opted-in').textContent = `已开启问候的 QQ 好友：${next.stats?.optedIn ?? 0}`;
-  if (!dirty) {
-    deepseekVoiceEdited = false;
-    greetingVoiceEdited = false;
-    for (const name of Object.keys(fields)) {
-      const input = field(name);
-      if (name === 'timeZone') renderTimeZone(settings.timeZone);
-      else if (name === 'outreachMode') input.value = settings.outreachMode || 'manual';
-      else if (name === 'voiceReplyMode') input.value = settings.voiceReplyMode || (settings.voiceReplies ? 'voice' : 'text');
-      else if (input.type === 'checkbox') input.checked = settings[name];
-      else input.value = settings[name];
-    }
-    syncGreetingForm();
+  for (const name of Object.keys(fields)) {
+    if (editedGreetingSettings.has(name)) continue;
+    const input = field(name);
+    if (name === 'timeZone') renderTimeZone(settings.timeZone);
+    else if (name === 'outreachMode') input.value = settings.outreachMode || 'manual';
+    else if (name === 'voiceReplyMode') input.value = settings.voiceReplyMode || (settings.voiceReplies ? 'voice' : 'text');
+    else if (input.type === 'checkbox') input.checked = settings[name];
+    else input.value = settings[name];
   }
+  syncGreetingForm();
   renderLogs(logs);
   if (previousRoute !== activeRoute()) navigate();
 }
@@ -1748,8 +1747,12 @@ function showInitialConnectionError() {
   badge('ai-api-status', '待连接');
 }
 async function refresh(show = false) {
+  if (greetingSettingsSaving) return;
+  const before = state;
   try {
-    render(await readState());
+    const next = await readState();
+    if (greetingSettingsSaving || before !== state) return;
+    render(next);
     if (!state?.services?.dsh?.activation) void loadPluginActivation();
     if (activeRoute() === 'overview') void loadSetup();
     if (show) toast('运行记录已刷新');
@@ -1816,22 +1819,22 @@ $('quick-greet').addEventListener('click', async (event) => {
   finally { button.disabled = false; }
 });
 $('settings').addEventListener('input', (event) => {
-  dirty = true;
-  if (event.target === field('greetingVoice')) greetingVoiceEdited = true;
-  if (event.target === field('useDeepseekVoice')) deepseekVoiceEdited = true;
+  const name = event.target.name;
+  if (!Object.hasOwn(fields, name)) return;
+  editedGreetingSettings.set(name, ++greetingEditVersion);
   syncGreetingForm();
 });
 $('settings').addEventListener('submit', async (event) => {
   event.preventDefault();
   if (!state?.settings) return toast('管理台还在连接，请稍后再保存。');
+  if (greetingSettingsSaving) return;
   const button = event.currentTarget.querySelector('button[type="submit"]');
-  button.disabled = true;
+  const submitted = new Map(editedGreetingSettings);
   const payload = {};
-  for (const name of Object.keys(fields)) {
+  for (const name of submitted.keys()) {
     const input = field(name);
     if (name === 'afterMinutes' && input.disabled) continue;
-    if (name === 'greetingVoice' && !greetingVoiceEdited && state.settings.greetingVoice == null) continue;
-    if (name === 'useDeepseekVoice' && (state.services.voiceSelection?.enabled || !deepseekVoiceEdited || input.checked === (state.settings.useDeepseekVoice === true)
+    if (name === 'useDeepseekVoice' && (state.services.voiceSelection?.enabled || input.checked === (state.settings.useDeepseekVoice === true)
       || (input.checked && state.services.deepseekVoiceAvailable !== true))) continue;
     if (name === 'voiceReplyMode' && !Object.hasOwn(state.settings, name)) {
       payload.voiceReplies = input.value === 'voice';
@@ -1839,9 +1842,19 @@ $('settings').addEventListener('submit', async (event) => {
     }
     payload[name] = input.type === 'checkbox' ? input.checked : input.type === 'number' ? input.valueAsNumber : input.value;
   }
-  try { const next = await request('/api/settings', 'PATCH', payload); dirty = false; render(next); toast(desktopPreview ? '预览设置已保存在本机' : '问候与回复设置已保存'); }
+  if (!Object.keys(payload).length) return toast('没有需要保存的改动');
+  greetingSettingsSaving = true;
+  button.disabled = true;
+  try {
+    const next = await request('/api/settings', 'PATCH', payload);
+    for (const [name, revision] of submitted) {
+      if (editedGreetingSettings.get(name) === revision) editedGreetingSettings.delete(name);
+    }
+    render(next);
+    toast(desktopPreview ? '预览设置已保存在本机' : '问候与回复设置已保存');
+  }
   catch (err) { toast(err.message); }
-  finally { button.disabled = false; }
+  finally { greetingSettingsSaving = false; button.disabled = false; }
 });
 $('check').addEventListener('click', async (event) => {
   const button = event.currentTarget;
@@ -1969,6 +1982,10 @@ document.addEventListener('visibilitychange', () => {
   const route = activeRoute();
   if (route === 'admin') void loadAdmin();
   if (route === 'usage') void loadUsage();
+  if (route === 'greetings') void refresh();
+});
+window.addEventListener('focus', () => {
+  if (activeRoute() === 'greetings' && accountUsername()) void refresh();
 });
 window.addEventListener('pagehide', () => {
   closeVoicePanels();
@@ -1985,5 +2002,6 @@ renderLogs([]);
 navigate();
 setInterval(() => {
   const page = activeRoute();
-  if (!document.hidden && (page === 'activity' || (page === 'overview' && (ownerSnapshot?.expiresAt > Date.now() || (publicCloud() && state?.services.qq?.configured && !state.services.qq.verified))))) refresh();
+  if (!document.hidden && (page === 'activity' || (page === 'greetings' && document.hasFocus() && accountUsername())
+    || (page === 'overview' && (ownerSnapshot?.expiresAt > Date.now() || (publicCloud() && state?.services.qq?.configured && !state.services.qq.verified))))) refresh();
 }, 15000);
