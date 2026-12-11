@@ -21,7 +21,7 @@ enum ConsoleKeychain {
     }
 }
 
-struct ConsoleLoginCredential: Codable {
+struct ConsoleLoginCredential: Codable, Sendable {
     let username: String
     let password: String
 

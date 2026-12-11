@@ -38,7 +38,7 @@ private struct ConsoleWindow: View {
 
     private var temporaryNetworkTitle: String? {
         guard #available(macOS 14, *), let destination = ConsoleDestination(connectionAddress),
-              ConsoleDirectSettings.originIPv4(for: destination) != nil else { return nil }
+              ConsoleNetworkRoute.configured.directAddress(for: destination) != nil else { return nil }
         return networkRoute == .configured ? "这次用系统网络" : "改回已配置的直连"
     }
 
@@ -183,6 +183,7 @@ private struct ConnectionSheet: View {
     let connect: (ConsoleDestination) -> Void
     @ViewState private var copyMessage: String?
     @ViewState private var directAddress = ""
+    @ViewState private var directEnabled = true
     @ViewState private var showDirectSettings = false
 
     private var destination: ConsoleDestination? { ConsoleDestination(address) }
@@ -196,8 +197,14 @@ private struct ConnectionSheet: View {
 
     private func save() {
         guard let destination, canSave else { return }
-        ConsoleDirectSettings.save(ipv4, for: destination)
+        ConsoleDirectSettings.save(ipv4, for: destination, enabled: directEnabled)
         connect(destination)
+    }
+
+    private func loadDirectSettings(for destination: ConsoleDestination?) {
+        let settings = destination.flatMap { ConsoleDirectSettings.load(for: $0) }
+        directAddress = settings?.ipv4 ?? ""
+        directEnabled = settings?.enabled ?? true
     }
 
     var body: some View {
@@ -222,7 +229,9 @@ private struct ConnectionSheet: View {
                         TextField("服务器 IPv4 地址", text: $directAddress)
                             .textFieldStyle(.roundedBorder)
                             .onSubmit { save() }
-                        Text("留空使用系统网络。填写后，只有此 App 访问当前管理台时会通过 Wi-Fi 或有线网络直连。服务器更换 IP 后请在这里更新。")
+                        Toggle("默认直连此管理台", isOn: $directEnabled)
+                            .disabled(ipv4.isEmpty)
+                        Text("关闭后使用系统网络，已填的 IPv4 地址会保留。开启后，只有此 App 访问当前管理台时会通过 Wi-Fi 或有线网络直连。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         if !canSave { Text("请输入有效的服务器 IPv4 地址。").font(.caption).foregroundStyle(.red) }
@@ -259,11 +268,11 @@ private struct ConnectionSheet: View {
         .padding(26)
         .frame(width: 492)
         .onAppear {
-            directAddress = destination.flatMap { ConsoleDirectSettings.originIPv4(for: $0) } ?? ""
+            loadDirectSettings(for: destination)
             addressFocused = true
         }
         .onChange(of: destination) { newValue in
-            directAddress = newValue.flatMap { ConsoleDirectSettings.originIPv4(for: $0) } ?? ""
+            loadDirectSettings(for: newValue)
         }
     }
 

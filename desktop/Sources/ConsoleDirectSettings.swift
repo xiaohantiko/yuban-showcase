@@ -6,27 +6,31 @@ enum ConsoleNetworkRoute {
     case system
 
     func directAddress(for destination: ConsoleDestination, defaults: UserDefaults = .standard) -> String? {
-        guard self == .configured else { return nil }
-        return ConsoleDirectSettings.originIPv4(for: destination, defaults: defaults)
+        guard self == .configured, let settings = ConsoleDirectSettings.load(for: destination, defaults: defaults),
+              settings.enabled else { return nil }
+        return settings.ipv4
     }
 }
 
 struct ConsoleDirectSettings {
     private static let key = "consoleDirectRoute"
+    let ipv4: String
+    let enabled: Bool
 
-    static func originIPv4(for destination: ConsoleDestination, defaults: UserDefaults = .standard) -> String? {
+    static func load(for destination: ConsoleDestination, defaults: UserDefaults = .standard) -> Self? {
         guard destination.origin.port == nil, let host = destination.origin.host,
               let rule = defaults.dictionary(forKey: key),
               rule["host"] as? String == host, let address = rule["ipv4"] as? String else { return nil }
-        return address
+        return Self(ipv4: address, enabled: rule["enabled"] as? Bool ?? true)
     }
 
-    static func save(_ address: String, for destination: ConsoleDestination, defaults: UserDefaults = .standard) {
+    static func save(_ address: String, for destination: ConsoleDestination,
+                     enabled: Bool = true, defaults: UserDefaults = .standard) {
         guard destination.origin.port == nil, let host = destination.origin.host else { return }
         if address.isEmpty {
-            if originIPv4(for: destination, defaults: defaults) != nil { defaults.removeObject(forKey: key) }
+            if load(for: destination, defaults: defaults) != nil { defaults.removeObject(forKey: key) }
         } else if #available(macOS 14, *), ExactRelay.isUsableOriginIPv4(address) {
-            defaults.set(["host": host, "ipv4": address], forKey: key)
+            defaults.set(["host": host, "ipv4": address, "enabled": enabled], forKey: key)
         }
     }
 }

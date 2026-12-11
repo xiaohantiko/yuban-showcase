@@ -304,8 +304,12 @@ function requestedMomentKind(query) {
   return null;
 }
 
+// Drop generic recall phrasing before splitting Chinese text into overlapping pairs.
+// Relative dates alone are insufficient to identify an earlier conversation.
+const recallFraming = /(?:你\s*)?(?:还记得|记不记得|记得)|(?:之前|以前)的?|上次|上回|那次|那天|昨天|昨晚|第一次|(?:是)?在(?:哪里|哪儿|什么地方)/gu;
+
 // These words identify a category, rather than the particular memory being asked about.
-const recallScaffolding = /(?:还记得|你记得|记不记得|之前的?|以前的?|我们的|咱们的|我们的梗|那个|那件事|请问|告诉我|是什么|是啥|我们|咱们|一起|下次|暗号|老梗|共同玩笑|老规矩|固定习惯|相处习惯|约好|约定|共同计划)|\b(?:inside joke|code word|our (?:ritual|routine|plans?)|what we agreed|again|please|tell me)\b/giu;
+const recallScaffolding = /(?:我们的梗|我们的|咱们的|那个|那件事|请问|告诉我|是什么|是啥|我们|咱们|一起|下次|暗号|老梗|共同玩笑|老规矩|固定习惯|相处习惯|约好|约定|共同计划)|\b(?:inside joke|code word|our (?:ritual|routine|plans?)|what we agreed|again|please|tell me)\b/giu;
 
 function recallDetails(notes, moments, terms, kindHint) {
   let ranked;
@@ -343,7 +347,8 @@ export function memoryContextFor(value, { allowed, privateChat, query, includeNo
   if (!allowed || !privateChat || value?.enabled !== true) return undefined;
   const boundedQuery = typeof query === 'string' ? query.slice(0, QUERY_CHAR_LIMIT) : '';
   const kindHint = includeNotes ? requestedMomentKind(boundedQuery) : null;
-  const topic = kindHint ? boundedQuery.replace(recallScaffolding, ' ') : boundedQuery;
+  const subject = boundedQuery.replace(recallFraming, ' ');
+  const topic = kindHint ? subject.replace(recallScaffolding, ' ') : subject;
   const terms = includeNotes && query !== undefined ? memoryTerms(topic) : undefined;
   const fallbackKind = kindHint && terms?.size === 0 ? kindHint : null;
   const loadNotes = includeNotes && (terms === undefined || terms.size > 0 || fallbackKind !== null);

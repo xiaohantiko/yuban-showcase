@@ -50,7 +50,7 @@ struct DirectRouteTests {
         let otherPort = ConsoleDestination("https://example.com:8443")!
         let address = "192.0.2.44"
         func route(_ site: ConsoleDestination) -> String? {
-            ConsoleDirectSettings.originIPv4(for: site, defaults: defaults)
+            ConsoleDirectSettings.load(for: site, defaults: defaults)?.ipv4
         }
 
         precondition(route(target) == nil)
@@ -65,6 +65,14 @@ struct DirectRouteTests {
         precondition(ConsoleNetworkRoute.system.directAddress(for: same, defaults: defaults) == nil)
         precondition(ConsoleNetworkRoute.configured.directAddress(for: same, defaults: defaults) == address)
         precondition(route(sibling) == nil && route(subdomain) == nil && route(otherPort) == nil)
+        // Existing preference files implied direct access by saving an address.
+        defaults.set(["host": "example.com", "ipv4": address], forKey: "consoleDirectRoute")
+        precondition(ConsoleNetworkRoute.configured.directAddress(for: same, defaults: defaults) == address)
+        ConsoleDirectSettings.save(address, for: same, enabled: false, defaults: defaults)
+        precondition(route(same) == address)
+        precondition(ConsoleNetworkRoute.configured.directAddress(for: same, defaults: defaults) == nil)
+        ConsoleDirectSettings.save(address, for: same, enabled: true, defaults: defaults)
+        precondition(ConsoleNetworkRoute.configured.directAddress(for: same, defaults: defaults) == address)
         ConsoleDirectSettings.save("", for: sibling, defaults: defaults)
         precondition(route(target) == address)
         ConsoleDirectSettings.save("", for: same, defaults: defaults)

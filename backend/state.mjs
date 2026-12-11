@@ -32,6 +32,7 @@ export function openState(file) {
     channels: Object.assign(Object.create(null), current?.channels),
     owner: current?.owner ?? null,
     ownerClaim: current?.ownerClaim ?? null,
+    qqVerification: current?.qqVerification ?? null,
     logs: current?.logs ?? [], seen: current?.seen ?? [],
   };
   function save() {

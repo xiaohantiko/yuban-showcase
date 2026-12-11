@@ -262,7 +262,6 @@ function createRelay({ env, stateFile, sharedWeather, providers: injectedProvide
 
   const onebot = adapters?.onebot ?? createOneBotAdapter({ apiBase: env.ONEBOT_API_BASE, accessToken: env.ONEBOT_ACCESS_TOKEN, webhookSecret: env.ONEBOT_WEBHOOK_SECRET });
   let qqCache;
-  let verifiedQQ;
   async function services() {
     const runtime = await setup.runtime();
     const { QQ_APP_ID: appId, QQ_CLIENT_SECRET: clientSecret } = runtime.env;
@@ -308,7 +307,20 @@ function createRelay({ env, stateFile, sharedWeather, providers: injectedProvide
     const latest = await setup.runtime();
     return !stopped && scopeFor(latest, 'qq') === scopeFor(runtime, 'qq') && latest.qqVerifiedKey === runtime.qqVerifiedKey;
   }
-  async function snapshot(username, endpoints, account) {
+  async function rememberQQVerification(runtime) {
+    const key = runtime.qqVerifiedKey;
+    if (key === 'qq' || state.qqVerification === key) return;
+    const latest = await setup.runtime();
+    if (stopped || latest.qqVerifiedKey !== key || state.qqVerification === key) return;
+    const previous = state.qqVerification;
+    state.qqVerification = key;
+    try { save(); }
+    catch (error) {
+      state.qqVerification = previous;
+      console.error('无法保存 QQ 回调验证状态');
+    }
+  }
+  async function snapshot(username, endpoints, account, { overview = false, showOwner = false } = {}) {
     const runtime = await services();
     requireActive();
     const { providers, transports, qqVerifiedKey } = runtime;
@@ -316,7 +328,7 @@ function createRelay({ env, stateFile, sharedWeather, providers: injectedProvide
     const thread = owner ? state.channels[channelKey(owner)] : null;
     const statusOf = (id) => {
       const adapter = transports[id];
-      const verified = id === 'qq' && qqVerifiedKey !== 'qq' ? verifiedQQ === qqVerifiedKey
+      const verified = id === 'qq' && qqVerifiedKey !== 'qq' ? state.qqVerification === qqVerifiedKey
         : state.logs.some((record) => record.transport === id && record.status === 'ok');
       return { configured: adapter.configured, verified: adapter.configured && verified, capabilities: adapter.capabilities };
     };
@@ -324,6 +336,10 @@ function createRelay({ env, stateFile, sharedWeather, providers: injectedProvide
       settings: visibleSettings(state.settings),
       ...(username ? { account: { username, ...(account && { role: account.legacy ? 'admin' : 'member' }) } } : {}),
       ...(endpoints ? { endpoints } : {}),
+      ...(overview && { overview: {
+        setup: runtime.status,
+        owner: showOwner ? ownerStatus(owner, state.ownerClaim, clock()) : null,
+      } }),
       runtime: 'local',
       stats: { conversations: Number(Boolean(thread)), optedIn: Number(Boolean(thread?.optedIn)) },
       services: {
@@ -789,11 +805,11 @@ function createRelay({ env, stateFile, sharedWeather, providers: injectedProvide
         if (transport === 'qq' && data.op === 13) {
           const handshake = adapter.handshake(data, req.headers);
           if (!handshake) fail(401, '握手校验失败');
-          verifiedQQ = runtime.qqVerifiedKey;
+          await rememberQQVerification(runtime);
           return send(res, 200, handshake);
         }
         if (!adapter.verify(raw, req.headers)) fail(401, '签名校验失败');
-        if (transport === 'qq') verifiedQQ = runtime.qqVerifiedKey;
+        if (transport === 'qq') await rememberQQVerification(runtime);
         const parsed = adapter.parseEvent(data);
         send(res, 200, transport === 'qq' ? { op: 12, d: 0 } : {});
         if (parsed) handleEvent(runtime, transport, { ...parsed, receivedAt: clock() }).catch(() => console.error('处理平台消息失败'));
@@ -919,7 +935,10 @@ function createRelay({ env, stateFile, sharedWeather, providers: injectedProvide
         try { save(); } catch (error) { state.settings = previous; throw error; }
         return send(res, 200, weatherStatus(state.settings, owner, clock(), providerAvailable));
       }
-      if (method === 'GET' && path === '/api/state') return send(res, 200, await snapshot(username, endpoints, account));
+      if (method === 'GET' && path === '/api/state') {
+        const overview = new URL(req.url, 'http://localhost').searchParams.get('view') === 'overview' && ownerManagementIsSecure(req);
+        return send(res, 200, await snapshot(username, endpoints, account, { overview, showOwner: Boolean(authToken) }));
+      }
       if (path === outreachRoute) {
         if (!['GET', 'POST'].includes(method)) return send(res, 405, { error: '请使用 GET 或 POST 请求。' }, { Allow: 'GET, POST' });
         const runtime = await services();

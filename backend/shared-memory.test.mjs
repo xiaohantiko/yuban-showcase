@@ -21,6 +21,7 @@ test('opt-in automatically captures exact owner excerpts and recalls them only w
   ]);
   assert.deepEqual(memoryContextFor(memory, { ...allowed, query: '今天又去打怪啦。' }).moments, [{ kind: 'inside-joke', evidence: joke }]);
   assert.deepEqual(memoryContextFor(memory, { ...allowed, query: '还记得我们的暗号吗？' }).moments, [{ kind: 'inside-joke', evidence: joke }]);
+  assert.deepEqual(memoryContextFor(memory, { ...allowed, query: '你记不记得我们的梗？' }).moments, [{ kind: 'inside-joke', evidence: joke }]);
   assert.deepEqual(memoryContextFor(memory, { ...allowed, query: '还记得老规矩吗？' }).moments, [{ kind: 'ritual', evidence: ritual }]);
   assert.equal(memoryContextFor(memory, { ...allowed, query: '明天想看电影。' }), undefined);
   assert.equal(memoryContextFor(memory, { ...allowed, includeNotes: false }), undefined);

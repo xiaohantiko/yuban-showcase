@@ -83,9 +83,27 @@ enum ConsoleProbeError: LocalizedError {
 }
 
 enum ConsoleProbe {
-    private struct Status: Decodable { let multi: Bool }
+    private struct AccountMode: Decodable { let multi: Bool }
 
-    static func verify(_ destination: ConsoleDestination, transport: ConsoleTransport) async throws {
+    enum Verification: Sendable {
+        case multi
+        case anonymousLogin(LoginStatus)
+    }
+
+    struct LoginStatus: Decodable, Sendable {
+        let registered: Bool
+        let username: String?
+        let role: String?
+        let canClaimLegacy: Bool?
+        let registrationVerification: Bool?
+
+        var browserFields: [String: Bool] {
+            ["multi": true, "registered": registered, "canClaimLegacy": canClaimLegacy == true,
+             "registrationVerification": registrationVerification == true]
+        }
+    }
+
+    static func verify(_ destination: ConsoleDestination, transport: ConsoleTransport) async throws -> Verification {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
@@ -113,9 +131,14 @@ enum ConsoleProbe {
             guard body.count < 4_096 else { throw ConsoleProbeError.notMulti }
             body.append(byte)
         }
-        guard (try? JSONDecoder().decode(Status.self, from: body))?.multi == true else {
+        let decoder = JSONDecoder()
+        guard (try? decoder.decode(AccountMode.self, from: body))?.multi == true else {
             throw ConsoleProbeError.notMulti
         }
+        if let login = try? decoder.decode(LoginStatus.self, from: body), login.username == nil, login.role == nil {
+            return .anonymousLogin(login)
+        }
+        return .multi
     }
 
     private final class ProbeDelegate: NSObject, URLSessionTaskDelegate {
@@ -177,8 +200,10 @@ struct ConsoleWebView: NSViewRepresentable {
         private let destination: ConsoleDestination
         private let didOpenPage: () -> Void
         private let reportFailure: (String) -> Void
-        fileprivate var accountCheck: Task<Bool, Never>?
+        fileprivate var accountCheck: Task<ConsoleProbe.Verification?, Never>?
         private var acceptedLoginResponse = false
+        private var freshLoginEligible = true
+        private var probedLoginStatus: ConsoleProbe.LoginStatus?
         private var loginDocument: UUID?
         weak var webView: WKWebView?
         var active = true
@@ -194,13 +219,13 @@ struct ConsoleWebView: NSViewRepresentable {
         func startAccountCheck(_ transport: ConsoleTransport) {
             accountCheck = Task { [weak self, destination] in
                 do {
-                    try await ConsoleProbe.verify(destination, transport: transport)
-                    return !Task.isCancelled
+                    let result = try await ConsoleProbe.verify(destination, transport: transport)
+                    return Task.isCancelled ? nil : result
                 } catch {
                     if !Task.isCancelled, let self, self.active {
                         self.reportFailure(destination.connectionFailure(error, route: transport.route))
                     }
-                    return false
+                    return nil
                 }
             }
         }
@@ -241,16 +266,29 @@ struct ConsoleWebView: NSViewRepresentable {
             }
 
             switch payload["action"] as? String {
-            case "load" where payload.count == 3:
-                do {
-                    let credential = try ConsoleLoginKeychain.load(for: destination.origin)
-                    guard loginDocument == document, permitsCredentialMessage(message, in: controller) else { break }
+            case "status" where payload.count == 3:
+                if let status = probedLoginStatus {
+                    probedLoginStatus = nil
+                    reply["status"] = status.browserFields
                     reply["ok"] = true
-                    if let credential {
-                        reply["username"] = credential.username
-                        reply["password"] = credential.password
+                }
+            case "load" where payload.count == 3:
+                let origin = destination.origin
+                Task { @MainActor [weak self] in
+                    let read = await Task.detached(priority: .userInitiated) {
+                        try ConsoleLoginKeychain.load(for: origin)
+                    }.result
+                    if let self, self.loginDocument == document, self.permitsCredentialMessage(message, in: controller),
+                       case .success(let credential) = read {
+                        reply["ok"] = true
+                        if let credential {
+                            reply["username"] = credential.username
+                            reply["password"] = credential.password
+                        }
                     }
-                } catch { /* A locked or unreadable keychain leaves manual login available. */ }
+                    replyHandler(reply, nil)
+                }
+                return
             case "save" where payload.count == 5:
                 if let username = payload["username"] as? String, let password = payload["password"] as? String,
                    let credential = ConsoleLoginCredential(username: username, password: password) {
@@ -314,10 +352,17 @@ struct ConsoleWebView: NSViewRepresentable {
                 return .cancel
             }
             if navigationResponse.isForMainFrame {
-                guard await accountCheck?.value == true, active else { return .cancel }
+                guard let verification = await accountCheck?.value, active else { return .cancel }
                 let response = navigationResponse.response as? HTTPURLResponse
                 acceptedLoginResponse = destination.isLoginDocument(url) && response?.mimeType == "text/html"
                     && response.map { (200..<300).contains($0.statusCode) } == true
+                // Only the first response in a new, nonpersistent WebView can
+                // use the cookie-free probe. Later visits check the live session.
+                if freshLoginEligible, acceptedLoginResponse, response?.value(forHTTPHeaderField: "Set-Cookie") == nil,
+                   case .anonymousLogin(let status) = verification {
+                    probedLoginStatus = status
+                }
+                freshLoginEligible = false
                 if let response, response.statusCode >= 400 {
                     reportFailure("管理台返回 HTTP \(response.statusCode)。请确认部署状态和连接地址。")
                     return .cancel
@@ -328,7 +373,12 @@ struct ConsoleWebView: NSViewRepresentable {
 
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
             acceptedLoginResponse = false
+            probedLoginStatus = nil
             loginDocument = nil
+        }
+
+        func webView(_ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!) {
+            freshLoginEligible = false
         }
 
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {

@@ -289,12 +289,15 @@ function openConsole(role) {
   location.replace(role === 'admin' ? '/admin' : '/');
 }
 
-async function loadAccount(focus) {
+async function loadAccount(focus, firstLoad = false) {
   retry.hidden = true;
   errorNotice.textContent = '';
   description.textContent = '正在检查账号状态…';
   try {
-    const status = await authRequest('status');
+    const reply = firstLoad && credentialBridge()?.mac ? await nativeCredential('status') : null;
+    const prepared = reply?.ok ? reply.status : null;
+    const status = prepared?.multi === true && typeof prepared.registered === 'boolean'
+      && prepared.username === undefined && prepared.role === undefined ? prepared : await authRequest('status');
     if (typeof status.registered !== 'boolean') throw new Error('暂时无法读取账号状态，请重试。');
     if (status.registered && typeof status.username === 'string' && status.username) {
       openConsole(status.role);
@@ -430,4 +433,4 @@ window.addEventListener('pagehide', () => { clearSecrets(); clearVerification();
 window.addEventListener('pageshow', (event) => {
   if (event.persisted) void loadAccount(false);
 });
-void loadAccount(false);
+void loadAccount(false, true);

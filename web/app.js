@@ -582,15 +582,19 @@ function renderOwner(transportConfigured) {
   $('owner-command').textContent = ownerClaim?.command || '';
   $('owner-expires').textContent = ownerClaim ? `北京时间 ${ownerTime.format(ownerClaim.expiresAt)} 到期，只能使用一次。` : '';
 }
+function acceptOwner(loaded) {
+  if (typeof loaded?.bound !== 'boolean') return;
+  const confirmed = Boolean(ownerClaim && loaded.bound && loaded.expiresAt == null && loaded.owner?.boundAt !== ownerSnapshot?.owner?.boundAt);
+  ownerSnapshot = loaded;
+  if (confirmed) feedback('owner-feedback', '认领成功。现在可以在 QQ 开始聊天。', 'success');
+  return loaded;
+}
 async function loadOwner() {
   if (desktopPreview || ownerWorking) return;
   const id = ++ownerRequestId;
   let loaded;
   try { loaded = await request('/api/owner'); } catch { return; }
-  if (id !== ownerRequestId || typeof loaded?.bound !== 'boolean') return;
-  const confirmed = Boolean(ownerClaim && loaded.bound && loaded.expiresAt == null && loaded.owner?.boundAt !== ownerSnapshot?.owner?.boundAt);
-  ownerSnapshot = loaded;
-  if (confirmed) feedback('owner-feedback', '认领成功。现在可以在 QQ 开始聊天。', 'success');
+  if (id !== ownerRequestId || !acceptOwner(loaded)) return;
   renderSetup();
   return loaded;
 }
@@ -618,12 +622,13 @@ function renderSetup() {
   const qqConfigured = qq?.configured ?? Boolean(state?.services.qq?.configured);
   const qqVerified = qqConfigured && Boolean(state?.services.qq?.verified);
   const onebotConfigured = Boolean(state?.services.onebot?.configured);
-  const ownerReady = ownerSnapshot?.bound && (ownerSnapshot.owner?.transport === 'onebot' ? onebotConfigured : qqVerified);
+  const qqBound = qqConfigured && ownerSnapshot?.bound && ownerSnapshot.owner?.transport === 'qq';
+  const ownerReady = (qqVerified && qqBound) || (onebotConfigured && ownerSnapshot?.bound && ownerSnapshot.owner?.transport === 'onebot');
   badge('step-cloud-status', cloud ? '已连接' : '未连接', cloud ? 'success' : 'neutral');
   $('setup-retry')?.toggleAttribute('hidden', true);
   $('cloud-address-help')?.toggleAttribute('hidden', cloud);
   badge('step-model-status', model?.needsRecovery ? '需重新填写' : modelConfigured ? '已就绪' : cloud ? '待填写' : '待连接', modelConfigured ? 'success' : 'neutral');
-  badge('qq-status', ownerReady ? '已就绪' : qq?.needsRecovery ? '需重新填写' : qqVerified || onebotConfigured ? '待认领' : qqConfigured ? '待填写回调' : cloud ? '待填写' : '待连接', ownerReady ? 'success' : 'neutral');
+  badge('qq-status', ownerReady ? '已就绪' : qq?.needsRecovery ? '需重新填写' : qqBound ? '已认领' : qqVerified || onebotConfigured ? '待认领' : qqConfigured ? '待填写回调' : cloud ? '待填写' : '待连接', ownerReady ? 'success' : 'neutral');
   $('setup-cloud-note').textContent = cloud ? '已连接到宇伴云端。接下来选一个 AI。' : '你现在可以离线试用。想在 QQ 里使用，需要先连接云端。';
   $('setup-model-note').textContent = model?.needsRecovery ? '云端口令已变更。请重新填入 AI 密钥。'
     : modelConfigured ? `当前模型：${model?.model || state?.services.modelId || '已配置'}。需要更换时再填写新密钥。`
@@ -631,6 +636,7 @@ function renderSetup() {
     : cloud && setupLoaded ? '暂时无法在向导保存。请让部署者启用云端设置。' : '连接云端后可以在这里验证并保存模型。';
   $('setup-qq-note').textContent = qq?.needsRecovery ? '云端口令已变更。请重新填入机器人资料。'
     : qqVerified ? (ownerReady ? 'QQ 回调已验证，主人已认领。' : 'QQ 回调已验证。接下来在下面认领主人。')
+    : qqBound ? '主人已认领。正在等下一条 QQ 回调来确认当前连接。'
     : qqConfigured ? '机器人资料已保存。请把回调地址填到 QQ 开放平台。'
     : onebotConfigured ? '已配置 OneBot。用 QQ 私聊完成主人认领即可。'
     : '在 QQ 开放平台创建机器人后，复制它的 AppID 和 ClientSecret。';
@@ -640,6 +646,7 @@ function renderSetup() {
   renderPluginActivation();
   $('setup-callback').hidden = !cloud || !qqConfigured;
   $('qq-note').textContent = qqVerified ? 'QQ 已验证回调地址。请确认开启了单聊消息，再生成认领码。'
+    : qqBound ? '用已认领的 QQ 发一条私聊消息，就能确认当前回调。'
     : '复制地址，填到 QQ 开放平台的「事件订阅」，开启单聊消息。';
   renderOwner(qqConfigured || onebotConfigured);
   $('setup-finished').hidden = !cloud || !modelConfigured || !ownerReady;
@@ -1133,7 +1140,7 @@ async function request(path, method = 'GET', body, controller = new AbortControl
   }
   const voicePreview = path === '/api/voice/design-preview';
   const voiceSelection = path === '/api/voice/selection';
-  const initializing = path === '/api/state' && !state;
+  const initializing = path.startsWith('/api/state') && !state;
   const timeout = setTimeout(() => controller.abort(), voicePreview ? 240_000 : voiceSelection ? 60_000 : initializing ? 12_000 : 25_000);
   const headers = new Headers();
   const username = accountUsername();
@@ -1169,9 +1176,10 @@ async function request(path, method = 'GET', body, controller = new AbortControl
     return result;
   } finally { clearTimeout(timeout); }
 }
-function readState() {
-  if (state) return request('/api/state');
-  initialStateRequest ??= request('/api/state').finally(() => { initialStateRequest = undefined; });
+function readState(overview) {
+  const path = overview && !desktopPreview ? '/api/state?view=overview' : '/api/state';
+  if (state) return request(path);
+  initialStateRequest ??= request(path).finally(() => { initialStateRequest = undefined; });
   return initialStateRequest;
 }
 function goToLogin() {
@@ -1749,12 +1757,22 @@ function showInitialConnectionError() {
 async function refresh(show = false) {
   if (greetingSettingsSaving) return;
   const before = state;
+  const setupRevision = setupRequestId;
+  const ownerRevision = ownerRequestId;
   try {
-    const next = await readState();
-    if (greetingSettingsSaving || before !== state) return;
+    const next = await readState(activeRoute() === 'overview');
+    if (greetingSettingsSaving || redirectingToLogin || before !== state) return;
+    const sameAccount = !accountUsername() || accountUsername(next) === accountUsername();
+    const overview = sameAccount && next.overview;
+    if (overview?.setup && !setupWorking && setupRevision === setupRequestId) {
+      setupSnapshot = overview.setup;
+      setupLoaded = true;
+      restoreSetupModel(setupSnapshot.model);
+    }
+    if (overview?.owner && !ownerWorking && ownerRevision === ownerRequestId) acceptOwner(overview.owner);
     render(next);
     if (!state?.services?.dsh?.activation) void loadPluginActivation();
-    if (activeRoute() === 'overview') void loadSetup();
+    if (!overview && activeRoute() === 'overview') void loadSetup();
     if (show) toast('运行记录已刷新');
   }
   catch (err) {
@@ -1919,7 +1937,8 @@ $('setup-qq-form').addEventListener('submit', (event) => {
 });
 $('setup-refresh-qq').addEventListener('click', async () => {
   await refresh();
-  toast(state?.services.qq?.verified ? 'QQ 回调已验证' : '还没有收到 QQ 的验证，请检查开放平台设置');
+  toast(state?.services.qq?.verified ? 'QQ 回调已验证' : ownerSnapshot?.bound && ownerSnapshot.owner?.transport === 'qq'
+    ? '主人已认领，正在等下一条 QQ 回调' : '还没有收到 QQ 的验证，请检查开放平台设置');
 });
 $('owner-form').addEventListener('submit', (event) => {
   event.preventDefault();
