@@ -53,6 +53,49 @@ test('conversation format switches are distinct from one-turn requests and quote
     { voiceReplyMode: 'text', voiceReplies: false });
 });
 
+test('QQ recovers from an explicit temporary DeepSeek overload within the same deadline', async () => {
+  const { createProviders } = await import('./providers.mjs');
+  const calls = [];
+  const usage = [];
+  const providers = createProviders({ AI_BASE_URL: 'https://api.deepseek.com', AI_MODEL: 'fixture-chat', AI_API_KEY: 'fixture' },
+    { async fetchImpl(_url, { signal }) {
+      calls.push(signal);
+      if (calls.length === 1) return new Response('provider detail', { status: 503 });
+      return Response.json({ choices: [{ message: { content: '我会配一块杏仁饼，刚好有点甜。' } }] });
+    }, onUsage: row => usage.push(row.outcome) });
+  const result = await createReply(providers, settings, [], '咖啡配什么点心？', { transport: 'qq', at });
+  assert.equal(result.text, '我会配一块杏仁饼，刚好有点甜。');
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0], calls[1]);
+  assert.deepEqual(usage, ['failed', 'ok']);
+});
+
+test('a failed QQ response uses a text notice and allowlisted diagnostics without retrying uncertain failures', async () => {
+  const { createProviders } = await import('./providers.mjs');
+  const cases = [
+    [() => { throw new DOMException('provider detail', 'TimeoutError'); }, '请求超时'],
+    [() => ({ ok: true, async json() { throw new DOMException('provider detail', 'TimeoutError'); } }), '请求超时'],
+    [() => { throw new TypeError('provider detail'); }, '无法连接模型接口'],
+    [() => new Response('provider detail', { status: 401 }), 'API 返回 HTTP 401'],
+    [() => new Response('provider detail', { status: 402 }), 'API 返回 HTTP 402'],
+    [() => new Response('provider detail', { status: 429 }), 'API 返回 HTTP 429'],
+    [() => new Response('provider detail', { status: 503, headers: { 'Retry-After': '60' } }), 'API 返回 HTTP 503'],
+    [() => new Response('provider detail'), '接口响应无效'],
+    [() => Response.json({}), '模型没有返回文字'],
+  ];
+  for (const [respond, expected] of cases) {
+    let calls = 0;
+    const providers = createProviders({ AI_BASE_URL: 'https://api.deepseek.com', AI_MODEL: 'fixture-chat', AI_API_KEY: 'fixture',
+      VOICE_BASE_URL: 'https://example.invalid', VOICE_MODEL: 'fixture', VOICE_NAME: 'fixture' },
+    { async fetchImpl() { calls++; return respond(); } });
+    const result = await createReply(providers, { ...settings, voiceReplyMode: 'voice' }, [], '语音讲讲你喜欢的点心吧', { transport: 'qq', at });
+    assert.equal(result.text, '刚才没能接上这句话，等会儿再聊好吗？', expected);
+    assert.equal(result.modelFailure, expected);
+    assert.equal(result.voice, undefined);
+    assert.equal(calls, 1);
+  }
+});
+
 test('explicit format requests take precedence in every mode and a question about audio stays text', async () => {
   for (const mode of ['text', 'occasionally', 'mixed', 'voice']) {
     const config = mergeSettings(settings, { voiceReplyMode: mode });

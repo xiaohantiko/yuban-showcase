@@ -536,6 +536,7 @@ function createRelay({ env, stateFile, sharedWeather, providers: injectedProvide
         const pluginCommand = !parsed[STORY_FLUSH] && isDshCommand(parsed.text);
         let message;
         let ordinaryReply = false;
+        let modelFailure;
         let requiredWeatherGrant;
         let completion;
         if (pluginCommand) {
@@ -593,13 +594,17 @@ function createRelay({ env, stateFile, sharedWeather, providers: injectedProvide
             return;
           }
           message = turn.reply;
-          ordinaryReply = !turn.searching;
+          modelFailure = transport === 'qq' && !turn.searching ? turn.modelFailure : undefined;
+          ordinaryReply = !turn.searching && !modelFailure;
           thread.confirmedChatFor = 0;
           completion = turn.completion;
           thread.timeState = turn.timeState;
           if (state.settings.memoryEnabled !== false) thread.memory = turn.memory;
           addMessage(thread, newMessage('user', text, { at: thread.lastUserAt, ...(turn.searching ? { kind: 'search' } : {}) }));
-          addMessage(thread, turn.searching ? { ...message, kind: 'search' } : { ...message, pendingDelivery: true, ...(message.voice && { voiceDelivered: false }) });
+          if (!modelFailure) {
+            addMessage(thread, turn.searching ? { ...message, kind: 'search' }
+              : { ...message, pendingDelivery: true, ...(message.voice && { voiceDelivered: false }) });
+          }
         }
 
         if (!await transportCurrent(runtime, transport) || !sameBinding(owner)) {
@@ -608,6 +613,7 @@ function createRelay({ env, stateFile, sharedWeather, providers: injectedProvide
         }
         commit({ key, thread });
         const kind = pluginCommand ? 'plugin' : 'reply';
+        const failureDetail = modelFailure ? `聊天模型未返回回复（${modelFailure}）。` : '';
         try {
           if (pluginCommand) {
             const revision = activationRevision(state.settings);
@@ -627,9 +633,10 @@ function createRelay({ env, stateFile, sharedWeather, providers: injectedProvide
               if (sent.voice) sent.voiceDelivered = receipt.voice;
             }
           }
-          const detail = receipt.voice ? '已发送语音回复' : message.voice ? '语音未送出，已发送文字回复' : '已发送对话回复';
+          const detail = modelFailure ? failureDetail + '已发送文字提示' : receipt.voice ? '已发送语音回复'
+            : message.voice ? '语音未送出，已发送文字回复' : '已发送对话回复';
           log(transport, kind, 'ok', pluginCommand ? '已返回插件处理结果' : detail);
-        } catch (err) { log(transport, kind, 'error', transportError(err)); }
+        } catch (err) { log(transport, kind, 'error', failureDetail + transportError(err)); }
         return completion ? { completion, owner, key, thread } : null;
       });
       // Learning may finish after delivery. Release the conversation lock first so

@@ -19,5 +19,7 @@ export async function replyToOwner({ providers, settings, transport, messages, t
   });
   // Start the occasional classifier alongside the reply, but delivery never awaits it.
   const completion = learning.completion ? Promise.resolve().then(learning.completion).catch(() => null) : null;
-  return { reply: await reply, memory: learning.memory, completion, searching, timeState: timing.state };
+  const { modelFailure, ...message } = await reply;
+  return { reply: message, memory: learning.memory, completion, searching, timeState: timing.state,
+    ...(modelFailure && { modelFailure }) };
 }

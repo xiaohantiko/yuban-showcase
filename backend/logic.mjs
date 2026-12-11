@@ -166,6 +166,11 @@ export async function createReply(providers, settings, messages, text, { mode, v
     generated = false;
     result = { text: kind === 'search' ? '这次没能连上资料来源，稍后再试试好吗？' : '刚才没能生成回复。你想接着聊时，可以再发一句。' };
   }
+  if (transport === 'qq' && kind === 'chat' && (!generated || result?.modelFailure)) {
+    return newMessage('assistant', '刚才没能接上这句话，等会儿再聊好吗？', {
+      at, modelFailure: result?.modelFailure ?? '生成回复时发生错误',
+    });
+  }
   const sources = Array.isArray(result?.sources) ? result.sources.filter((item) => typeof item?.title === 'string' && /^https?:\/\//i.test(item?.url)).slice(0, 5) : [];
   const reply = typeof result?.text === 'string' && result.text.trim() ? result.text : '怎么啦，想跟我说说吗？';
   const preference = voiceModeFor(settings);

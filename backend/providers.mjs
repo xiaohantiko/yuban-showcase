@@ -42,6 +42,27 @@ function apiHeaders(key) {
   };
 }
 
+class ChatModelError extends Error {
+  constructor(reason, retryAfterMs) {
+    super(reason);
+    this.retryAfterMs = retryAfterMs;
+  }
+}
+
+function overloadDelay(response) {
+  if (response.status !== 503) return undefined;
+  const value = response.headers.get('retry-after');
+  if (value === null) return 350;
+  const delay = /^[0-9]+$/u.test(value) ? 1_000 * Number(value) : Date.parse(value) - Date.now();
+  return Math.max(350, delay);
+}
+
+function chatFailureReason(error, signal, phase) {
+  if (signal.aborted || error?.name === 'TimeoutError'
+    || ['ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT'].includes(error?.cause?.code)) return '请求超时';
+  return error instanceof ChatModelError ? error.message : phase;
+}
+
 async function readAudioBytes(response, limit) {
   const reader = response.body?.getReader();
   if (!reader) throw new Error('语音文件大小超出范围');
@@ -274,24 +295,46 @@ export function createProviders(env = {}, { fetchImpl = fetch, localAudio, onUsa
   if (elevenlabsVoiceSelected) voiceProvider = elevenlabsVoiceAvailable ? 'elevenlabs' : 'none';
   const braveKey = env.BRAVE_SEARCH_API_KEY?.trim();
 
-  async function complete(system, messages, timeoutMs = 20_000) {
+  async function complete(system, messages, { timeoutMs = 20_000, retryOverload = false } = {}) {
+    const started = Date.now();
+    const signal = AbortSignal.timeout(timeoutMs);
     const options = {
       method: 'POST',
       headers: apiHeaders(env.AI_API_KEY),
       redirect: 'manual',
-      signal: AbortSignal.timeout(timeoutMs),
+      signal,
       body: chatCompletionBody(chatEndpoint, model, [{ role: 'system', content: system }, ...messages]),
     };
     const label = model === env.AI_API_KEY?.trim() ? null : model;
-    return meterModelRequest({ onUsage, endpoint: chatEndpoint, model: label }, async (reportUsage) => {
-      const response = await fetchImpl(chatEndpoint, options);
-      if (!response.ok) throw new Error(`模型请求失败（HTTP ${response.status}）`);
-      const data = await response.json();
-      reportUsage(data?.usage);
-      const content = data?.choices?.[0]?.message?.content;
-      if (typeof content !== 'string' || !content.trim()) throw new Error('模型没有返回文字');
-      return content.trim().slice(0, 1500);
+    const send = () => meterModelRequest({ onUsage, endpoint: chatEndpoint, model: label }, async (reportUsage) => {
+      let phase = '无法连接模型接口';
+      try {
+        const response = await fetchImpl(chatEndpoint, options);
+        if (!response.ok) {
+          void response.body?.cancel().catch(() => {});
+          throw new ChatModelError(`API 返回 HTTP ${response.status}`, overloadDelay(response));
+        }
+        phase = '接口响应无效';
+        const data = await response.json();
+        reportUsage(data?.usage);
+        const content = data?.choices?.[0]?.message?.content;
+        if (typeof content !== 'string' || !content.trim()) throw new ChatModelError('模型没有返回文字');
+        return content.trim().slice(0, 1500);
+      } catch (error) {
+        if (error instanceof ChatModelError && !signal.aborted) throw error;
+        throw new ChatModelError(chatFailureReason(error, signal, phase));
+      }
     });
+    try { return await send(); }
+    catch (error) {
+      // An explicit overload response can be retried within the original
+      // deadline. A timeout may mean that upstream already processed the turn.
+      const delay = error.retryAfterMs;
+      if (!retryOverload || !Number.isFinite(delay) || signal.aborted || Date.now() - started + delay > timeoutMs - 4_000) throw error;
+      await new Promise(resolve => setTimeout(resolve, delay));
+      if (signal.aborted) throw new ChatModelError('请求超时');
+      return send();
+    }
   }
 
   async function observe(prompt, messages) {
@@ -299,7 +342,7 @@ export function createProviders(env = {}, { fetchImpl = fetch, localAudio, onUsa
     const history = chatHistory(selectChatHistory(messages, 10, true), 400);
     if (!history.some(({ role }) => role === 'user') || !history.some(({ role }) => role === 'assistant')) return null;
     try {
-      const response = await complete(prompt, [{ role: 'user', content: JSON.stringify({ dialogue: history }) }], 5_000);
+      const response = await complete(prompt, [{ role: 'user', content: JSON.stringify({ dialogue: history }) }], { timeoutMs: 5_000 });
       return { value: JSON.parse(response), history };
     } catch { return null; }
   }
@@ -424,14 +467,20 @@ export function createProviders(env = {}, { fetchImpl = fetch, localAudio, onUsa
       try {
         const system = companionPrompt({ name: displayName, persona: companionPersona, hasMemory: Boolean(observations), ownerName,
           turnContext: turnContext ?? companionTurnContext(messages, input), timeContext, weatherContext, sourceMessages: selected, greetingOnly, voiceDelivery });
-        let text = await complete(system, history);
+        const deadline = Date.now() + 20_000;
+        let text = await complete(system, history, {
+          retryOverload: !strict && Boolean(voiceDelivery) && chatEndpoint.origin === 'https://api.deepseek.com',
+        });
         if (voiceDelivery === 'requested' || voiceDelivery === 'available') {
           text = spokenAnswer(text, voiceDelivery === 'requested');
           if (!text) {
             // Retry only a pure capability refusal. Keep substantive parts of a
             // first answer so answering a format request normally costs one call.
-            const retry = await complete(system + '\n直接回答对方的问题，说一句自然的台词即可。', history).catch(() => '');
-            text = spokenAnswer(retry, voiceDelivery === 'requested') || (/晚安|睡觉/u.test(input) ? '晚安呀，睡个好觉。' : '你来啦，正想跟你说句话呢。');
+            const remaining = deadline - Date.now();
+            if (remaining <= 0) throw new ChatModelError('请求超时');
+            const retry = await complete(system + '\n直接回答对方的问题，说一句自然的台词即可。', history, { timeoutMs: remaining });
+            text = spokenAnswer(retry, voiceDelivery === 'requested');
+            if (!text) throw new ChatModelError('模型没有返回可用的对话');
           }
         }
         if (greetingOnly && greetingAssumesPast.test(text)) {
@@ -447,6 +496,7 @@ export function createProviders(env = {}, { fetchImpl = fetch, localAudio, onUsa
       } catch (error) {
         if (strict) throw error;
         if (localWeatherAnswer) return { text: localWeatherAnswer };
+        if (voiceDelivery) return { modelFailure: error instanceof ChatModelError ? error.message : '生成回复时发生错误' };
         return { text: `模型暂时连不上，先用本地模式陪你聊。\n\n${demoCompanionReply(messages, displayName, ownerName, timeContext)}` };
       }
     },
@@ -525,7 +575,7 @@ export function createProviders(env = {}, { fetchImpl = fetch, localAudio, onUsa
           }, context), [
             ...(observations ? [observations] : []), ...chatHistory(selected, 360),
             { role: 'user', content: '请按系统说明，生成这一次的主动问候。' },
-          ], 5_000);
+          ], { timeoutMs: 5_000 });
           const greeting = validGreeting(groundedReply(text, selected, { timeContext, proactive: true, fallback: () => companionGreeting(context) }), context);
           if (greeting) return { text: greeting };
         } catch { /* Use a short local greeting if the model is unavailable. */ }
