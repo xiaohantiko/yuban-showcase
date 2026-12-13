@@ -116,29 +116,36 @@ enum ConsoleProbe {
         let session = URLSession(configuration: configuration, delegate: ProbeDelegate(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
 
-        var request = URLRequest(url: destination.statusURL)
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        let (bytes, response) = try await session.bytes(for: request)
-        guard let http = response as? HTTPURLResponse else { throw ConsoleProbeError.serviceUnavailable }
-        guard http.url == destination.statusURL, !(300..<400).contains(http.statusCode) else {
-            throw ConsoleProbeError.redirected
-        }
-        guard http.statusCode < 500 else { throw ConsoleProbeError.serviceUnavailable }
-        guard http.statusCode == 200, http.mimeType == "application/json" else { throw ConsoleProbeError.notMulti }
+        return try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            var request = URLRequest(url: destination.statusURL)
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            let (bytes, response) = try await session.bytes(for: request)
+            guard let http = response as? HTTPURLResponse else { throw ConsoleProbeError.serviceUnavailable }
+            guard http.url == destination.statusURL, !(300..<400).contains(http.statusCode) else {
+                throw ConsoleProbeError.redirected
+            }
+            guard http.statusCode < 500 else { throw ConsoleProbeError.serviceUnavailable }
+            guard http.statusCode == 200, http.mimeType == "application/json" else { throw ConsoleProbeError.notMulti }
 
-        var body = Data()
-        for try await byte in bytes {
-            guard body.count < 4_096 else { throw ConsoleProbeError.notMulti }
-            body.append(byte)
+            var body = Data()
+            for try await byte in bytes {
+                try Task.checkCancellation()
+                guard body.count < 4_096 else { throw ConsoleProbeError.notMulti }
+                body.append(byte)
+            }
+            let decoder = JSONDecoder()
+            guard (try? decoder.decode(AccountMode.self, from: body))?.multi == true else {
+                throw ConsoleProbeError.notMulti
+            }
+            if let login = try? decoder.decode(LoginStatus.self, from: body), login.username == nil, login.role == nil {
+                return .anonymousLogin(login)
+            }
+            return .multi
+        } onCancel: {
+            // Cancel even after headers have arrived and a slow body is pending.
+            session.invalidateAndCancel()
         }
-        let decoder = JSONDecoder()
-        guard (try? decoder.decode(AccountMode.self, from: body))?.multi == true else {
-            throw ConsoleProbeError.notMulti
-        }
-        if let login = try? decoder.decode(LoginStatus.self, from: body), login.username == nil, login.role == nil {
-            return .anonymousLogin(login)
-        }
-        return .multi
     }
 
     private final class ProbeDelegate: NSObject, URLSessionTaskDelegate {
@@ -165,9 +172,12 @@ struct ConsoleWebView: NSViewRepresentable {
     let destination: ConsoleDestination
     let transport: ConsoleTransport
     let didOpenPage: () -> Void
+    let retryInitialLoad: (() -> Void)?
     let reportFailure: (String) -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(destination, didOpenPage: didOpenPage, reportFailure: reportFailure) }
+    func makeCoordinator() -> Coordinator {
+        Coordinator(destination, didOpenPage: didOpenPage, retryInitialLoad: retryInitialLoad, reportFailure: reportFailure)
+    }
 
     func makeNSView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
@@ -188,6 +198,7 @@ struct ConsoleWebView: NSViewRepresentable {
 
     static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
         coordinator.active = false
+        coordinator.stopInitialRetry()
         coordinator.accountCheck?.cancel()
         webView.configuration.userContentController.removeScriptMessageHandler(forName: loginHandler, contentWorld: .page)
         webView.stopLoading()
@@ -200,6 +211,8 @@ struct ConsoleWebView: NSViewRepresentable {
         private let destination: ConsoleDestination
         private let didOpenPage: () -> Void
         private let reportFailure: (String) -> Void
+        private var retryInitialLoad: (() -> Void)?
+        private var firstPageDeadline: Task<Void, Never>?
         fileprivate var accountCheck: Task<ConsoleProbe.Verification?, Never>?
         private var acceptedLoginResponse = false
         private var freshLoginEligible = true
@@ -208,15 +221,41 @@ struct ConsoleWebView: NSViewRepresentable {
         weak var webView: WKWebView?
         var active = true
 
-        init(_ destination: ConsoleDestination, didOpenPage: @escaping () -> Void, reportFailure: @escaping (String) -> Void) {
+        init(_ destination: ConsoleDestination, didOpenPage: @escaping () -> Void,
+             retryInitialLoad: (() -> Void)?, reportFailure: @escaping (String) -> Void) {
             self.destination = destination
             self.didOpenPage = didOpenPage
+            self.retryInitialLoad = retryInitialLoad
             self.reportFailure = reportFailure
+        }
+
+        fileprivate func stopInitialRetry() {
+            firstPageDeadline?.cancel()
+            firstPageDeadline = nil
+            retryInitialLoad = nil
+        }
+
+        // One GET before the first document commits. Never replay login, a
+        // later navigation or a request that failed a trust check.
+        private func retryBeforeLogin() -> Bool {
+            guard active, let retryInitialLoad else { return false }
+            stopInitialRetry()
+            active = false
+            retryInitialLoad()
+            return true
         }
 
         // Fetch the login document and verify account mode in parallel. WebKit
         // cannot commit a document or run its scripts until verification passes.
         func startAccountCheck(_ transport: ConsoleTransport) {
+            if let verification = transport.verification {
+                accountCheck = Task { verification }
+                firstPageDeadline = Task { [weak self] in
+                    do { try await Task.sleep(for: .seconds(8)) } catch { return }
+                    _ = self?.retryBeforeLogin()
+                }
+                return
+            }
             accountCheck = Task { [weak self, destination] in
                 do {
                     let result = try await ConsoleProbe.verify(destination, transport: transport)
@@ -364,6 +403,8 @@ struct ConsoleWebView: NSViewRepresentable {
                 }
                 freshLoginEligible = false
                 if let response, response.statusCode >= 400 {
+                    if (500...599).contains(response.statusCode), retryBeforeLogin() { return .cancel }
+                    stopInitialRetry()
                     reportFailure("管理台返回 HTTP \(response.statusCode)。请确认部署状态和连接地址。")
                     return .cancel
                 }
@@ -379,9 +420,11 @@ struct ConsoleWebView: NSViewRepresentable {
 
         func webView(_ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!) {
             freshLoginEligible = false
+            stopInitialRetry()
         }
 
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            stopInitialRetry()
             loginDocument = active && acceptedLoginResponse ? UUID() : nil
             acceptedLoginResponse = false
             if active { didOpenPage() }
@@ -402,6 +445,11 @@ struct ConsoleWebView: NSViewRepresentable {
         private func handleNavigationFailure(_ error: Error) {
             let failure = error as NSError
             if failure.domain == NSURLErrorDomain && failure.code == NSURLErrorCancelled { return }
+            if let network = error as? URLError,
+               [.timedOut, .networkConnectionLost, .cannotFindHost, .cannotConnectToHost,
+                .notConnectedToInternet, .dnsLookupFailed].contains(network.code),
+               retryBeforeLogin() { return }
+            stopInitialRetry()
             if active { reportFailure("请检查连接地址、网络和 HTTPS 证书，然后重试。") }
         }
 

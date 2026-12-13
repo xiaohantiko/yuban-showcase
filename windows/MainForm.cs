@@ -98,27 +98,23 @@ internal sealed class MainForm : Form
         ShowMessage("正在检查云端账号服务…", "正在连接云端");
         try
         {
-            var error = await ConsoleConnection.CheckAsync(origin, lifetime.Token);
-            if (closed) return;
-            if (error is not null)
-            {
-                ShowMessage(error, "云端连接失败");
-                return;
-            }
-
             var folder = Directory.CreateTempSubdirectory("YuBan-WebView2-").FullName;
             var next = new BrowserSession(new WebView2 { Dock = DockStyle.Fill, Visible = false }, folder, origin);
             session = next;
             content.Controls.Add(next.View);
             overlay.BringToFront();
 
-            var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: folder);
-            if (!IsCurrent(next)) { DeleteBrowserFolder(folder); return; }
-            environment.BrowserProcessExited += (_, _) => DeleteBrowserFolder(folder);
-            var options = environment.CreateCoreWebView2ControllerOptions();
-            options.IsInPrivateModeEnabled = true;
-            await next.View.EnsureCoreWebView2Async(environment, options);
+            // Warm up the empty WebView while verifying the origin. Navigation and
+            // the credential bridge remain unavailable until both have succeeded.
+            var probe = ConsoleConnection.CheckAsync(origin, lifetime.Token);
+            await Task.WhenAll(probe, PrepareBrowserAsync(next));
             if (!IsCurrent(next)) return;
+            if (await probe is string error)
+            {
+                CloseSession();
+                ShowMessage(error, "云端连接失败");
+                return;
+            }
 
             var core = next.View.CoreWebView2;
             ConfigureBrowser(next, core);
@@ -141,6 +137,17 @@ internal sealed class MainForm : Form
             switching = false;
             if (!closed) connectButton.Enabled = retryButton.Enabled = true;
         }
+    }
+
+    private async Task PrepareBrowserAsync(BrowserSession next)
+    {
+        var folder = next.Folder;
+        var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: folder);
+        if (!IsCurrent(next)) { DeleteBrowserFolder(folder); return; }
+        environment.BrowserProcessExited += (_, _) => DeleteBrowserFolder(folder);
+        var options = environment.CreateCoreWebView2ControllerOptions();
+        options.IsInPrivateModeEnabled = true;
+        await next.View.EnsureCoreWebView2Async(environment, options);
     }
 
     private void ConfigureBrowser(BrowserSession current, CoreWebView2 core)

@@ -2,7 +2,7 @@ import Foundation
 
 @main
 struct DirectRouteTests {
-    static func main() {
+    static func main() async throws {
         checkWeatherPermission()
         guard #available(macOS 14, *) else {
             print("Direct routing requires macOS 14 or later.")
@@ -10,7 +10,8 @@ struct DirectRouteTests {
         }
         checkSettings()
         checkAdmission()
-        print("Passed console location permission, exact-origin settings and CONNECT admission checks.")
+        try await checkRace()
+        print("Passed console location permission, exact-origin settings, route selection, cancellation and CONNECT admission checks.")
     }
 
     static func checkWeatherPermission() {
@@ -62,21 +63,65 @@ struct DirectRouteTests {
         precondition(route(otherPort) == nil && route(target) == nil)
         ConsoleDirectSettings.save(address, for: target, defaults: defaults)
         precondition(route(same) == address)
+        precondition(ConsoleDirectSettings.load(for: same, defaults: defaults)?.mode == .automatic)
         precondition(ConsoleNetworkRoute.system.directAddress(for: same, defaults: defaults) == nil)
         precondition(ConsoleNetworkRoute.configured.directAddress(for: same, defaults: defaults) == address)
         precondition(route(sibling) == nil && route(subdomain) == nil && route(otherPort) == nil)
         // Existing preference files implied direct access by saving an address.
         defaults.set(["host": "example.com", "ipv4": address], forKey: "consoleDirectRoute")
         precondition(ConsoleNetworkRoute.configured.directAddress(for: same, defaults: defaults) == address)
-        ConsoleDirectSettings.save(address, for: same, enabled: false, defaults: defaults)
+        precondition(ConsoleDirectSettings.load(for: same, defaults: defaults)?.mode == .direct)
+        ConsoleDirectSettings.save(address, for: same, mode: .system, defaults: defaults)
         precondition(route(same) == address)
         precondition(ConsoleNetworkRoute.configured.directAddress(for: same, defaults: defaults) == nil)
-        ConsoleDirectSettings.save(address, for: same, enabled: true, defaults: defaults)
+        precondition(ConsoleDirectSettings.load(for: same, defaults: defaults)?.mode == .system)
+        ConsoleDirectSettings.save(address, for: same, mode: .direct, defaults: defaults)
         precondition(ConsoleNetworkRoute.configured.directAddress(for: same, defaults: defaults) == address)
         ConsoleDirectSettings.save("", for: sibling, defaults: defaults)
         precondition(route(target) == address)
         ConsoleDirectSettings.save("", for: same, defaults: defaults)
         precondition(route(target) == nil)
+    }
+
+    static func checkRace() async throws {
+        for faster: ConsoleNetworkRoute in [.system, .configured] {
+            let result = try await ConsoleTransport.fastest(timeout: .seconds(2)) { route in
+                if route != faster { try await Task.sleep(for: .seconds(10)) }
+                return ConsoleTransport(route: route, verification: .multi)
+            }
+            precondition(result.route == faster && result.verification != nil && result.elapsedMS != nil)
+            let survived = try await ConsoleTransport.fastest { route in
+                if route != faster { throw URLError(.cannotConnectToHost) }
+                try await Task.sleep(for: .milliseconds(15))
+                return ConsoleTransport(route: route, verification: .multi)
+            }
+            precondition(survived.route == faster)
+        }
+        do {
+            _ = try await ConsoleTransport.fastest { route in
+                if route == .system { throw ConsoleProbeError.notMulti }
+                throw URLError(.notConnectedToInternet)
+            }
+            preconditionFailure("Neither route passed verification")
+        } catch ConsoleProbeError.notMulti {}
+        do {
+            _ = try await ConsoleTransport.fastest(timeout: .milliseconds(25)) { route in
+                try await Task.sleep(for: .seconds(10))
+                return ConsoleTransport(route: route, verification: .multi)
+            }
+            preconditionFailure("Timeout did not fire")
+        } catch let error as URLError { precondition(error.code == .timedOut) }
+        let pending = Task {
+            try await ConsoleTransport.fastest { route in
+                try await Task.sleep(for: .seconds(10))
+                return ConsoleTransport(route: route, verification: .multi)
+            }
+        }
+        pending.cancel()
+        do {
+            _ = try await pending.value
+            preconditionFailure("Cancelled selection returned a route")
+        } catch is CancellationError {}
     }
 
     @available(macOS 14, *)

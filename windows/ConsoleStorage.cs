@@ -42,17 +42,31 @@ internal static class ConsoleConnection
         AllowAutoRedirect = false, UseCookies = false, UseDefaultCredentials = false,
     }) { Timeout = Timeout.InfiniteTimeSpan };
 
-    internal static async Task<string?> CheckAsync(Uri origin, CancellationToken cancellationToken)
+    internal static async Task<string?> CheckAsync(Uri origin, CancellationToken cancellationToken, HttpClient? client = null)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(8));
-        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(origin, "/api/auth/status"));
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-        request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true, NoStore = true };
         try
         {
-            using var response = await Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-            return await CheckResponseAsync(response, timeout.Token);
+            // Only the anonymous probe may be retried, once within the same deadline.
+            for (var attempt = 0; ; attempt++)
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(origin, "/api/auth/status"));
+                request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+                request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true, NoStore = true };
+                try
+                {
+                    using var response = await (client ?? Client).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+                    if (attempt != 0 || response.Headers.Contains("Retry-After")
+                        || response.StatusCode is not (HttpStatusCode.RequestTimeout or HttpStatusCode.BadGateway
+                            or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout))
+                        return await CheckResponseAsync(response, timeout.Token);
+                }
+                catch (HttpRequestException e) when (attempt == 0 && e.HttpRequestError is
+                    HttpRequestError.ConnectionError or HttpRequestError.ResponseEnded or HttpRequestError.NameResolutionError) { }
+                catch (HttpIOException e) when (attempt == 0 && e.HttpRequestError == HttpRequestError.ResponseEnded) { }
+                await Task.Delay(150, timeout.Token);
+            }
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -174,6 +188,7 @@ internal sealed class ConsoleStorage
                 || AcceptStatus(HttpStatusCode.TemporaryRedirect, "{\"multi\":true}")
                 || AcceptStatus(HttpStatusCode.Unauthorized, "{\"multi\":true}")
                 || AcceptStatus(HttpStatusCode.OK, "{\"multi\":true}" + new string(' ', 4096))) return 1;
+            if (!ProbeSelfTestAsync(origin).GetAwaiter().GetResult()) return 1;
             return 0;
         }
         catch { return 1; }
@@ -192,5 +207,40 @@ internal sealed class ConsoleStorage
     {
         using var response = new HttpResponseMessage(status) { Content = new StringContent(content, Encoding.UTF8, mediaType) };
         return ConsoleConnection.CheckResponseAsync(response, CancellationToken.None).GetAwaiter().GetResult() is null;
+    }
+
+    private static async Task<bool> ProbeSelfTestAsync(Uri origin)
+    {
+        async Task<bool> Check(HttpStatusCode first, int attempts, bool success,
+            bool retryAfter = false, HttpStatusCode second = HttpStatusCode.OK)
+        {
+            var handler = new ProbeHandler(first, second, retryAfter);
+            using var client = new HttpClient(handler);
+            var error = await ConsoleConnection.CheckAsync(origin, CancellationToken.None, client);
+            return handler.Attempts == attempts && (error is null) == success;
+        }
+        return await Check(HttpStatusCode.BadGateway, 2, true)
+            && await Check(HttpStatusCode.GatewayTimeout, 2, false, second: HttpStatusCode.BadGateway)
+            && await Check(HttpStatusCode.ServiceUnavailable, 1, false, retryAfter: true)
+            && await Check(HttpStatusCode.TemporaryRedirect, 1, false)
+            && await Check(HttpStatusCode.Unauthorized, 1, false);
+    }
+
+    private sealed class ProbeHandler(HttpStatusCode first, HttpStatusCode second, bool retryAfter) : HttpMessageHandler
+    {
+        internal int Attempts { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.Method != HttpMethod.Get || request.RequestUri?.AbsoluteUri != "https://example.invalid/api/auth/status"
+                || request.Content is not null || request.Headers.Authorization is not null || request.Headers.Contains("Cookie"))
+                throw new InvalidOperationException();
+            var response = new HttpResponseMessage(++Attempts == 1 ? first : second)
+            {
+                Content = new StringContent("{\"multi\":true}", Encoding.UTF8, "application/json"),
+            };
+            if (retryAfter) response.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(1));
+            return Task.FromResult(response);
+        }
     }
 }

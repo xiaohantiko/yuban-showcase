@@ -27,7 +27,7 @@ private struct ConsoleWindow: View {
     @AppStorage("cloudConsoleOrigin") private var savedOrigin = ""
     @ViewState private var connection = ConnectionState.checking
     @ViewState private var connectionAttempt = UUID()
-    @ViewState private var networkRoute = ConsoleNetworkRoute.configured
+    @ViewState private var overrideRoute: ConsoleNetworkRoute?
     @ViewState private var showsConnection = false
     @ViewState private var openedPage = false
 
@@ -36,10 +36,23 @@ private struct ConsoleWindow: View {
         return ConsoleDestination.bundled?.origin.absoluteString ?? ""
     }
 
+    private var currentRoute: ConsoleNetworkRoute {
+        if case .connected(_, let transport) = connection { return transport.route }
+        return overrideRoute ?? .configured
+    }
+
+    private var routeSummary: String? {
+        guard case .connected(_, let transport) = connection else { return nil }
+        if let ms = transport.elapsedMS {
+            return "自动选择了\(transport.route.label) · 连接检查 \(ms) 毫秒"
+        }
+        return "当前线路 · \(transport.route.label)"
+    }
+
     private var temporaryNetworkTitle: String? {
         guard #available(macOS 14, *), let destination = ConsoleDestination(connectionAddress),
               ConsoleNetworkRoute.configured.directAddress(for: destination) != nil else { return nil }
-        return networkRoute == .configured ? "这次用系统网络" : "改回已配置的直连"
+        return "这次用" + currentRoute.other.label
     }
 
     var body: some View {
@@ -54,12 +67,16 @@ private struct ConsoleWindow: View {
             case .checking:
                 VStack(spacing: 12) {
                     ProgressView()
-                    Text("正在检查云端账号服务…").foregroundStyle(.secondary)
+                    Text("正在连接管理台…").foregroundStyle(.secondary)
                     temporaryNetworkButton()
                 }
             case .connected(let destination, let transport):
                 ConsoleWebView(destination: destination, transport: transport, didOpenPage: {
                     if attempt == connectionAttempt { openedPage = true }
+                }, retryInitialLoad: transport.verification == nil ? nil : {
+                    if attempt == connectionAttempt, !openedPage {
+                        reconnect(using: transport.route.other)
+                    }
                 }) { message in
                     if attempt == connectionAttempt {
                         connection = .failed(message)
@@ -80,7 +97,7 @@ private struct ConsoleWindow: View {
                 connectionNotice("无法打开管理台", message, systemImage: "cloud.slash") {
                     Button("修改云端地址") { showsConnection = true }
                     temporaryNetworkButton()
-                    Button("重试") { reconnect(using: networkRoute) }
+                    Button("重试") { reconnect(using: nil) }
                         .keyboardShortcut(.defaultAction)
                 }
             }
@@ -107,11 +124,12 @@ private struct ConsoleWindow: View {
         }
         .sheet(isPresented: $showsConnection) {
             ConnectionSheet(address: connectionAddress, savedDestination: ConsoleDestination(connectionAddress),
+                            routeSummary: routeSummary,
                             temporaryNetworkTitle: temporaryNetworkTitle,
                             switchNetwork: switchNetwork) { destination in
                 savedOrigin = destination.origin.absoluteString
                 showsConnection = false
-                reconnect(using: .configured)
+                reconnect(using: nil)
             }
         }
     }
@@ -123,21 +141,21 @@ private struct ConsoleWindow: View {
 
     private func switchNetwork() {
         showsConnection = false
-        reconnect(using: networkRoute == .configured ? .system : .configured)
+        reconnect(using: currentRoute.other)
     }
 
-    private func reconnect(using route: ConsoleNetworkRoute) {
-        connectionAttempt = UUID()
-        networkRoute = route
+    private func reconnect(using route: ConsoleNetworkRoute?) {
+        overrideRoute = route
         openedPage = false
         connection = .checking
+        connectionAttempt = UUID()
     }
 
     @MainActor
     private func openCloud(attempt: UUID) async {
         guard attempt == connectionAttempt else { return }
         let address = connectionAddress
-        let route = networkRoute
+        let route = overrideRoute
         guard let destination = ConsoleDestination(address) else {
             connection = address.isEmpty
                 ? .needsAddress
@@ -147,11 +165,16 @@ private struct ConsoleWindow: View {
         connection = .checking
         openedPage = false
         do {
-            let transport = try await ConsoleTransport.prepare(for: destination, route: route)
+            let transport = try await ConsoleTransport.connect(to: destination, override: route)
             if !Task.isCancelled, connectionAttempt == attempt { connection = .connected(destination, transport) }
         } catch {
             guard !Task.isCancelled, connectionAttempt == attempt else { return }
-            connection = .failed(destination.connectionFailure(error, route: route))
+            if route == nil, ConsoleDirectSettings.load(for: destination)?.mode == .automatic {
+                connection = .failed((error as? ConsoleProbeError)?.localizedDescription
+                                     ?? "两条线路都未能连接管理台。请检查网络后重试。")
+            } else {
+                connection = .failed(destination.connectionFailure(error, route: route ?? .configured))
+            }
         }
     }
 
@@ -178,12 +201,13 @@ private struct ConnectionSheet: View {
     @FocusState private var addressFocused: Bool
     @ViewState var address: String
     let savedDestination: ConsoleDestination?
+    let routeSummary: String?
     let temporaryNetworkTitle: String?
     let switchNetwork: () -> Void
     let connect: (ConsoleDestination) -> Void
     @ViewState private var copyMessage: String?
     @ViewState private var directAddress = ""
-    @ViewState private var directEnabled = true
+    @ViewState private var mode = ConsoleDirectSettings.Mode.automatic
     @ViewState private var showDirectSettings = false
 
     private var destination: ConsoleDestination? { ConsoleDestination(address) }
@@ -197,14 +221,14 @@ private struct ConnectionSheet: View {
 
     private func save() {
         guard let destination, canSave else { return }
-        ConsoleDirectSettings.save(ipv4, for: destination, enabled: directEnabled)
+        ConsoleDirectSettings.save(ipv4, for: destination, mode: mode)
         connect(destination)
     }
 
     private func loadDirectSettings(for destination: ConsoleDestination?) {
         let settings = destination.flatMap { ConsoleDirectSettings.load(for: $0) }
         directAddress = settings?.ipv4 ?? ""
-        directEnabled = settings?.enabled ?? true
+        mode = settings?.mode ?? .automatic
     }
 
     var body: some View {
@@ -224,14 +248,23 @@ private struct ConnectionSheet: View {
             }
 
             if #available(macOS 14, *), let destination, destination.origin.port == nil {
-                DisclosureGroup("此 Mac 的直连设置", isExpanded: $showDirectSettings) {
+                if destination == savedDestination, let routeSummary {
+                    Label(routeSummary, systemImage: "network").foregroundStyle(.secondary)
+                }
+                DisclosureGroup("此 Mac 的线路设置", isExpanded: $showDirectSettings) {
                     VStack(alignment: .leading, spacing: 6) {
                         TextField("服务器 IPv4 地址", text: $directAddress)
                             .textFieldStyle(.roundedBorder)
                             .onSubmit { save() }
-                        Toggle("默认直连此管理台", isOn: $directEnabled)
-                            .disabled(ipv4.isEmpty)
-                        Text("关闭后使用系统网络，已填的 IPv4 地址会保留。开启后，只有此 App 访问当前管理台时会通过 Wi-Fi 或有线网络直连。")
+                        Picker("连接方式", selection: $mode) {
+                            Text("自动选择").tag(ConsoleDirectSettings.Mode.automatic)
+                            Text("仅系统网络").tag(ConsoleDirectSettings.Mode.system)
+                            Text("仅直连").tag(ConsoleDirectSettings.Mode.direct)
+                        }
+                        .pickerStyle(.segmented)
+                        .disabled(ipv4.isEmpty)
+                        Text(ipv4.isEmpty ? "未填地址时使用系统网络。填写当前管理台的 IPv4 地址后可以开启直连。"
+                             : "自动选择会在打开时比较系统网络和直连，只用先通过检查的线路登录。直连仅用于此管理台，走本机 Wi-Fi 或有线网络。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         if !canSave { Text("请输入有效的服务器 IPv4 地址。").font(.caption).foregroundStyle(.red) }
