@@ -11,7 +11,7 @@ import { defaultOutreachMinutes, outreachModeFor, outreachModes } from './outrea
 export const defaultSettings = Object.freeze({
   enabled: true, outreachMode: 'adaptive', afterMinutes: defaultOutreachMinutes, quietEnabled: true, quietStart: '23:00', quietEnd: '08:00',
   timeZone: 'Asia/Shanghai', voiceReplyMode: 'text', voiceReplies: false, useDeepseekVoice: false,
-  companionName: '', companionPersona: '', memoryEnabled: true,
+  companionName: '', companionPersona: '', replyStyle: 'auto', memoryEnabled: true,
   dshPlugins: Object.freeze([]),
   dshChainManaged: false,
 });
@@ -28,6 +28,7 @@ export function addMessage(thread, message) {
 
 const validTime = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const validDshPlugins = new Set(dshPluginIDs);
+const replyStyles = new Set(['auto', 'quick', 'careful']);
 export function readSettings(current) {
   const settings = { ...defaultSettings, ...current };
   settings.outreachMode = outreachModeFor(current);
@@ -35,6 +36,7 @@ export function readSettings(current) {
   settings.voiceReplies = settings.voiceReplyMode === 'voice';
   if (typeof settings.greetingVoice !== 'boolean') delete settings.greetingVoice;
   settings.useDeepseekVoice = current?.useDeepseekVoice === true;
+  if (!replyStyles.has(settings.replyStyle)) settings.replyStyle = defaultSettings.replyStyle;
   delete settings.companionStyle;
   settings.timeZone = validTimeZone(settings.timeZone) ? settings.timeZone : 'Asia/Shanghai';
   settings.dshPlugins = selectedPlugins(settings);
@@ -69,6 +71,10 @@ export function mergeSettings(current, input, now = Date.now()) {
     const persona = typeof input.companionPersona === 'string' ? input.companionPersona.trim() : null;
     if (persona === null || persona.length > 1_000) throw new Error('角色设定需为文本，最多 1000 个字符');
     next.companionPersona = persona;
+  }
+  if ('replyStyle' in input) {
+    if (!replyStyles.has(input.replyStyle)) throw new Error('请选择有效的回复方式');
+    next.replyStyle = input.replyStyle;
   }
   for (const key of ['enabled', 'quietEnabled', 'useDeepseekVoice', 'memoryEnabled', 'greetingVoice']) {
     if (!(key in input)) continue;
@@ -155,7 +161,7 @@ export async function createReply(providers, settings, messages, text, { mode, v
       messages: boundedChatContext(kind === 'search' ? [] : messages, query, { story, at: timeContext ? at : undefined }),
       mode: kind, companionName, companionPersona,
       ...(transport === 'qq' && kind === 'chat' ? { voiceDelivery: voiceAvailable ? (requested ? 'requested' : 'available') : 'unavailable' } : {}),
-      ...(kind === 'chat' ? { turnContext: companionTurnContext(messages, query) } : {}),
+      ...(kind === 'chat' ? { turnContext: companionTurnContext(messages, query), replyStyle: settings.replyStyle ?? 'auto' } : {}),
       ...(story && kind === 'chat' ? { story: true } : {}),
       ...(timeContext ? { timeContext } : {}),
       ...(weatherContext ? { weatherContext } : {}),

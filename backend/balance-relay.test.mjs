@@ -128,7 +128,7 @@ test('a denied proactive notice stays pending for one normal private reply witho
   app.failProactive(true);
   await app.bind();
   await app.message('先聊一会儿。');
-  await app.admin('/api/settings', 'PATCH', { enabled: false, quietEnabled: false, companionName: '林悦', companionPersona: '你是温柔的邻家姐姐。' });
+  await app.admin('/api/settings', 'PATCH', { enabled: false, quietEnabled: false, companionName: '纸鸢', companionPersona: '你是喜欢讲故事的朋友。' });
   await Promise.all([app.tick(), app.tick()]);
   assert.equal(app.proactiveAttempts(), 1);
   assert.equal((await app.status()).notification.pending, true);
@@ -137,7 +137,7 @@ test('a denied proactive notice stays pending for one normal private reply witho
   assert.equal(app.proactiveAttempts(), 1);
   const [reply] = await app.message('我又回来啦。');
   assert.match(reply.text, /正常聊天回复。/);
-  assert.match(reply.text, /林悦/);
+  assert.match(reply.text, /纸鸢/);
   assert.match(reply.text, /五块/);
   assert.equal((await app.status()).notification.notified, true);
   assert.equal(app.deliveries.filter(({ proactive }) => proactive).length, 0);

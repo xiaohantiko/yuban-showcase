@@ -13,6 +13,84 @@ test('legacy style settings are discarded while the custom persona is preserved'
   assert.equal(next.companionPersona, legacy.companionPersona);
 });
 
+test('reply style uses the current turn, without putting quoted dialogue into trusted instructions', async () => {
+  assert.equal(readSettings({ companionPersona: '保留原文' }).replyStyle, 'auto');
+  assert.equal(readSettings({ replyStyle: 'legacy' }).replyStyle, 'auto');
+  for (const value of ['verbose', null, 2, ['quick']]) {
+    assert.throws(() => mergeSettings({}, { replyStyle: value }), /回复方式/u);
+  }
+  const requests = [];
+  const providers = createProviders({ AI_BASE_URL: 'https://example.com/v1', AI_MODEL: 'fixture' }, {
+    fetchImpl: async (_url, { body }) => {
+      requests.push(JSON.parse(body).messages);
+      return Response.json({ choices: [{ message: { content: '这件事咱们可以慢慢聊。' } }] });
+    },
+  });
+  const persona = '爱看书，喜欢先想一想。';
+  const cases = [
+    ['auto', '两份工作怎么选？', /关键取舍/u, /一两句直接接话/u],
+    ['quick', '刚才只想吐槽，现在帮我想想怎么办。', /现在做得到的起点/u, /省去分析/u],
+    ['careful', '大家都说“你该怎么办”，我只想吐槽，别给我建议。', /留点空间/u, /给结论|现在做得到的起点/u],
+    ['careful', '换到外地工作，帮我权衡一下。', /最近的更正/u, /一两句直接接话/u],
+    ['quick', '纸鸢姐姐，你觉得呢？', /一两句直接接话/u, /最近的更正/u],
+    ['careful', '早上好', /只打了个招呼/u, /给结论|关键取舍/u],
+  ];
+  for (const [replyStyle, input, includes, excludes] of cases) {
+    const settings = mergeSettings({ companionPersona: persona }, { replyStyle });
+    await createReply(providers, settings, [], input, { transport: 'qq' });
+    const [system, user] = requests.at(-1);
+    assert.match(system.content, includes);
+    assert.doesNotMatch(system.content, excludes);
+    assert.ok(system.content.includes(persona));
+    assert.ok(!system.content.includes(input));
+    assert.equal(user.content, input);
+  }
+  assert.equal(requests.length, cases.length);
+});
+
+test('only deliberate problem solving opts the two official DeepSeek models into light reasoning', async () => {
+  const calls = [];
+  const fetchImpl = async (url, { body }) => {
+    calls.push(JSON.parse(body));
+    return Response.json({ choices: [{ message: { content: '我会先看通勤时间。', reasoning_content: '不应被展示' } }] });
+  };
+  const deepseek = 'https://api.deepseek.com';
+  for (const [AI_BASE_URL, AI_MODEL, replyStyle, input, expected] of [
+    [deepseek, 'deepseek-v4-pro', 'careful', '帮我权衡一下这两个方案。', 'enabled'],
+    [deepseek, 'deepseek-flash', 'careful', '帮我规划一下接下来的一周。', 'enabled'],
+    [deepseek, 'deepseek-v4-pro', 'auto', '这两个方案怎么选？', 'disabled'],
+    [deepseek, 'deepseek-v4-pro', 'careful', '去还是留怎么选？算了，别分析，我只想吐槽。', 'disabled'],
+    [deepseek, 'deepseek-v4-pro', 'careful', '朋友问我“工作怎么选”，我没答。', 'disabled'],
+    [deepseek, 'deepseek-flash', 'careful', '今天有点累。', 'disabled'],
+    [deepseek, 'other', 'careful', '这两个方案怎么选？', 'disabled'],
+    ['https://example.com/v1', 'deepseek-v4-pro', 'careful', '这两个方案怎么选？', undefined],
+  ]) {
+    const providers = createProviders({ AI_BASE_URL, AI_MODEL }, { fetchImpl });
+    const result = await createReply(providers, { ...defaultSettings, replyStyle }, [], input, { transport: 'qq' });
+    assert.equal(result.text, '我会先看通勤时间。');
+    assert.equal(calls.at(-1).thinking?.type, expected, input);
+    assert.equal(calls.at(-1).reasoning_effort, expected === 'enabled' ? 'low' : undefined);
+  }
+  assert.equal(calls.length, 8);
+});
+
+test('QQ keeps final answers separate from reasoning even when upstream sends inline blocks', async () => {
+  let content;
+  const providers = createProviders({ AI_BASE_URL: 'https://example.com/v1', AI_MODEL: 'fixture' }, {
+    fetchImpl: async () => Response.json({ choices: [{ message: { content, reasoning_content: '另一段内部文字' } }] }),
+  });
+  const reply = () => createReply(providers, defaultSettings, [], '你会选哪本书？', { transport: 'qq' });
+  content = ' <think>' + '内部文字'.repeat(600) + '</think>\n<analysis>分析块</analysis>我会选短篇集。';
+  assert.equal((await reply()).text, '我会选短篇集。');
+  content = '文章里提到了 <think> 标签。';
+  assert.equal((await reply()).text, content);
+  for (content of ['<think>内部文字', '<thinking>内部文字</thinking>']) {
+    const result = await reply();
+    assert.equal(result.modelFailure, '模型没有返回文字');
+    assert.doesNotMatch(result.text, /内部文字/u);
+  }
+});
+
 test('custom names, multiline personas and memory settings are validated and normalized', () => {
   const older = mergeSettings({ enabled: false }, {});
   assert.equal(older.companionName, '');

@@ -6,7 +6,7 @@ const MODEL_CATALOG = Object.freeze([
     recharge: { href: 'https://platform.deepseek.com/top_up', label: '充值 DeepSeek API 余额' },
     base: 'https://api.deepseek.com',
     docs: 'https://api-docs.deepseek.com/zh-cn/',
-    voiceNote: '使用官方 DeepSeek 聊天接口时，可在「主动问候」中授权用现有密钥合成海星语音，按字符单独计费。也可使用部署者已配置的语音服务。',
+    voiceNote: '使用官方 DeepSeek 聊天接口时，可在「问候与语音」中授权用现有密钥合成海星语音，按字符单独计费。也可单独选择其他音色。',
     voiceDocs: 'https://api-docs.deepseek.com/zh-cn/guides/tts/',
     models: [
       { name: 'DeepSeek Flash（推荐）', model: 'deepseek-flash', note: '默认用于日常 QQ 聊天。使用 DeepSeek 开放平台的 API Key。' },
@@ -20,11 +20,13 @@ const MODEL_CATALOG = Object.freeze([
     recharge: { href: 'https://billing-cost.console.aliyun.com/fortune/fund-management/recharge', label: '充值阿里云账户（百炼）' },
     base: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
     docs: 'https://help.aliyun.com/zh/model-studio/get-api-key',
-    voiceNote: '百炼提供千问语音合成。接入百炼原生语音接口需要专用适配，也可以另接兼容的语音服务。',
-    voiceDocs: 'https://help.aliyun.com/zh/model-studio/qwen-audio-tts-http-api',
+    voiceNote: '在「问候与语音」填写百炼北京地域的密钥，按描述生成试听，选好音色后再授权用于 QQ。语音合成单独计费。',
+    voiceDocs: 'https://help.aliyun.com/zh/model-studio/voice-design-user-guide',
     models: [
       { name: '千问 Plus', model: 'qwen-plus', note: '使用阿里云百炼华北 2（北京）的 API Key。' },
-      { name: '千问 Qwen4-Max', model: 'qwen4-max', note: '11 月 16 日上线的正式版。使用百炼北京地域的 API Key 并开通调用权限，复杂推理可能需要更多时间。', docs: 'https://help.aliyun.com/zh/model-studio/qwen4-max' },
+      { name: '千问 Qwen4-Max', model: 'qwen4-max', note: '适合分析复杂问题。需开通百炼北京地域的模型权限，推理可能需要更多时间。', docs: 'https://help.aliyun.com/zh/model-studio/qwen4-max' },
+      { name: '千问 Qwen4-35B-A3B', model: 'qwen4-35b-a3b', note: '支持长文本与推理。使用百炼北京地域的 API Key。', docs: 'https://help.aliyun.com/zh/model-studio/qwen4-35b-a3b' },
+      { name: '千问 Flash · 角色对话', model: 'qwen-flash-character-2026-02-26', note: '侧重人设、倾听和话题衔接。使用百炼北京地域的长上下文快照，语音需另行设置。', docs: 'https://help.aliyun.com/zh/model-studio/role-play' },
     ],
   },
   {
@@ -47,7 +49,8 @@ const MODEL_CATALOG = Object.freeze([
     voiceDocs: 'https://developers.openai.com/api/docs/guides/text-to-speech',
     models: [
       { name: 'GPT-5.4 mini', model: 'gpt-5.4-mini', note: '需要有对应模型权限的 OpenAI API 账号。' },
-      { name: 'GPT-6.2 Sol', model: 'gpt-6.2-sol', note: '11 月 17 日上线的新款模型。需要 OpenAI API 调用权限；会先推理再回复，复杂对话可能等待更久。', docs: 'https://developers.openai.com/api/docs/models/gpt-6.2-sol' },
+      { name: 'GPT-6.2 Sol', model: 'gpt-6.2-sol', note: '适合日常交流与分析。需要 OpenAI API 调用权限，复杂对话可能等待更久。', docs: 'https://developers.openai.com/api/docs/models/gpt-6.2-sol' },
+      { name: 'GPT-6.3 Astra', model: 'gpt-6.3-astra', note: '适合需要多步推理的复杂问题。需要 OpenAI API 调用权限，请留意用量与等待时间。', docs: 'https://developers.openai.com/api/docs/models/gpt-6.3-astra' },
     ],
   },
 ]);

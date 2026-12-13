@@ -81,23 +81,27 @@ export function createUsageTracker({ store, clock = Date.now }) {
     catch { /* A metering failure must not change the chat or setup result. */ }
   }
 
-  async function snapshot() {
+  async function snapshot({ view } = {}) {
     const now = clock();
-    const byDay = Array.from({ length: retentionDays }, (_, index) => ({
-      date: dateOf(now - (retentionDays - 1 - index) * dayMs), ...zero(),
+    const weekOnly = view === 'week';
+    const length = weekOnly ? 7 : retentionDays;
+    const byDay = Array.from({ length }, (_, index) => ({
+      date: dateOf(now - (length - 1 - index) * dayMs), ...zero(),
     }));
     const days = new Map(byDay.map((row) => [row.date, row]));
-    const byKey = new Map();
-    const last30Days = zero();
+    const byKey = weekOnly ? null : new Map();
+    const last30Days = weekOnly ? null : zero();
     for (const row of await store.recent(byDay[0].date)) {
       if (!days.has(row?.date) || !validCounter(row.requests)) continue;
+      add(days.get(row.date), row);
+      if (weekOnly) continue;
       const { provider, model } = labels(row.provider, row.model);
       const key = modelKey(provider, model);
       if (!byKey.has(key)) byKey.set(key, { provider, model, ...zero() });
       add(byKey.get(key), row);
-      add(days.get(row.date), row);
       add(last30Days, row);
     }
+    if (weekOnly) return { byDay };
     const overflow = byKey.get(modelKey(usageOverflowProvider, usageOverflowModel))
       ?? { provider: usageOverflowProvider, model: usageOverflowModel, ...zero() };
     const models = [...byKey.values()].filter((row) => row !== overflow)

@@ -107,6 +107,115 @@ test('a named memory topic does not bring in unrelated memories of the same kind
   assert.deepEqual(recall('你还记得我们的约定吗？'), [movie, coffee]);
 });
 
+test('a changed preference overrides only the same item, even after reload and an older replay', () => {
+  const old = '我最喜欢喝草莓酸奶';
+  const other = '我最喜欢青梅果茶';
+  const changed = '我现在不喜欢草莓酸奶了';
+  const next = '现在我更喜欢青柠酸奶';
+  let memory = capture(optedIn(), old, 10);
+  memory = capture(memory, other, 20);
+  memory = capture(memory, changed + '，' + next + '。', 30);
+  memory = capture(JSON.parse(JSON.stringify(memory)), old, 15);
+  const recall = query => memoryContextFor(memory, { ...allowed, query })?.moments?.map(item => item.evidence);
+  assert.deepEqual(recall('你还记得我最喜欢的酸奶是什么吗？'), [next, changed]);
+  assert.deepEqual(recall('我最喜欢喝的果茶是哪种？'), [other]);
+  assert.equal(recall('我最喜欢的咖啡叫什么？'), undefined);
+  assert.equal(memoryContextFor(memory, { ...allowed, privateChat: false, query: '草莓酸奶' }), undefined);
+  assert.equal(memoryContextFor(memory, { ...allowed, allowed: false, query: '草莓酸奶' }), undefined);
+  assert.deepEqual(memory.shared.moments.map(item => item.id), [1, 2, 3, 4]);
+  memory = capture(memory, old, 40);
+  assert.deepEqual(recall('想聊聊草莓酸奶'), [old]);
+  assert.deepEqual(recall('草莓酸奶和果茶你会选哪个'), [old, other]);
+  const single = '现在我不喜欢草莓酸奶了，改喝青柠酸奶';
+  memory = capture(memory, single, 50);
+  assert.deepEqual(recall('想聊聊草莓酸奶'), [single]);
+});
+
+test('a withdrawn claim cannot be salvaged by clipping off the denial', () => {
+  const evidence = '我最喜欢桂花糕';
+  for (const text of [evidence + '才怪', evidence + '已经是以前的事了', evidence + '是假的。']) {
+    assert.deepEqual(extractSharedMemory(text), []);
+    assert.deepEqual(validateSharedMemoryDetails([{ kind: 'preference', evidence }], [{ role: 'user', text }]), []);
+  }
+  assert.deepEqual(extractSharedMemory(evidence + '才怪，我现在更喜欢玫瑰糕。'),
+    [{ kind: 'preference', evidence: '我现在更喜欢玫瑰糕' }]);
+});
+
+test('a broad preference question can narrow to a named activity without guessing a missing category', () => {
+  const drink = '我最喜欢喝青柠酸奶';
+  const movie = '我最喜欢看科幻电影';
+  let memory = capture(capture(optedIn(), drink, 1), movie, 2);
+  const recall = query => memoryContextFor(memory, { ...allowed, query })?.moments?.map(moment => moment.evidence);
+  assert.deepEqual(recall('你还记得我最喜欢喝什么吗？'), [drink]);
+  assert.deepEqual(recall('你还记得我最喜欢什么？'), [movie, drink]);
+  assert.deepEqual(recall('我最喜欢看啥来着？'), [movie]);
+  assert.equal(recall('我最喜欢听什么？'), undefined);
+  memory = capture(memory, '我现在不喜欢喝青柠酸奶了', 3);
+  assert.equal(recall('我最喜欢喝什么？'), undefined);
+  assert.deepEqual(recall('你还记得我最喜欢什么？'), [movie]);
+});
+
+test('a delayed sample cannot revive an older preference or merge two similar items', async () => {
+  const drink = '我最喜欢乌龙茶';
+  const cake = '我最喜欢乌龙茶蛋糕';
+  const change = '我已经不喜欢乌龙茶了';
+  const memory = capture(capture(capture(optedIn(), drink, 1), cake, 2), change, 3);
+  assert.equal(memory.shared.moments.length, 3);
+  memory.personality = { scores: {}, turns: 4 };
+  const messages = [
+    ...pair('我平时喜欢喝乌龙茶', '是热的吗'), ...pair('还行，就是有点烫', '慢点喝'),
+    ...pair('明天有场球赛', '你打算去看吗'), ...pair('有点想去', '看完来讲讲'),
+  ];
+  const { completion } = startMemoryLearning(memory, { ...allowed, messages, text: '今天我想先睡了', at: 5, providers: {
+    async learnConversation() { return { signals: [], details: [{ kind: 'preference', evidence: messages[0].text }] }; },
+  } });
+  const learned = await completion();
+  assert.deepEqual(learned.shared, memory.shared);
+  const recalled = memoryContextFor(learned, { ...allowed, query: '还记得乌龙茶吗' });
+  assert.deepEqual(recalled.moments.map(moment => moment.evidence), [change, cake]);
+});
+
+test('capacity cannot resurrect an oft-repeated preference after its correction is evicted', () => {
+  const original = '我最喜欢喝茉莉花茶';
+  const correction = '我现在不喜欢喝茉莉花茶了';
+  let memory = handleMemoryCommand(optedIn(), '记住 我喜欢那首曲子', allowed).memory;
+  for (let i = 1; i <= 3; i++) memory = capture(memory, original, i);
+  memory = capture(memory, correction, 4);
+  for (let i = 5; i <= 205; i++) memory = capture(memory, `我最喜欢第${i}种冰淇淋`, i);
+  const restored = readMemory(JSON.parse(JSON.stringify(memory)));
+  assert.equal(restored.shared.moments.length, 96);
+  assert.equal(memoryContextFor(restored, { ...allowed, query: '还记得茉莉花茶吗？' }), undefined);
+  assert.deepEqual(restored.notes, ['我喜欢那首曲子']);
+});
+
+test('conflicting undated manual preferences remain manageable but are never served as settled facts', () => {
+  const saved = handleMemoryCommand(optedIn(), '记住 我最喜欢喝青柠酸奶', allowed).memory;
+  const memory = capture(saved, '我现在不喜欢喝青柠酸奶了', 2);
+  const original = structuredClone(memory);
+  for (const query of ['我最喜欢喝什么吗？', '我还喜欢喝青柠酸奶吗？', undefined]) {
+    assert.equal(memoryContextFor(memory, { ...allowed, query }), undefined);
+  }
+  assert.deepEqual(memory, original);
+  assert.match(handleMemoryCommand(memory, '查看记忆', allowed).text, /1\. 我最喜欢喝青柠酸奶/);
+  const cleared = handleMemoryCommand(memory, '忘记 1', allowed).memory;
+  assert.equal(memoryContextFor(cleared, { ...allowed, query: '青柠酸奶' }).moments[0].evidence, '我现在不喜欢喝青柠酸奶了');
+});
+
+test('a full store of frequently repeated preferences still accepts a same-topic correction', () => {
+  const original = '我最喜欢喝茉莉花茶';
+  const correction = '我现在不喜欢喝茉莉花茶了';
+  const moments = Array.from({ length: 96 }, (_, i) => ({
+    id: i + 1, kind: 'preference', evidence: i === 0 ? original : `我最喜欢第${i}种果冻`, at: i + 1, count: 8,
+  }));
+  const full = { ...optedIn(), shared: { moments, nextId: 97 } };
+  const corrected = capture(full, correction, 100);
+  const recall = memory => memoryContextFor(memory, { ...allowed, query: '茉莉花茶' }).moments;
+  assert.deepEqual(recall(corrected), [{ kind: 'preference', evidence: correction }]);
+  assert.deepEqual(corrected.shared.moments.map(m => m.id), Array.from({ length: 96 }, (_, i) => i + 2));
+  const replayed = capture(corrected, original, 3);
+  assert.deepEqual(replayed.shared, corrected.shared);
+});
+
 test('asking about an agreement does not create it as a memory', () => {
   const evidence = '约好下次一起去看海';
   for (const text of [`我们是不是${evidence}？`, `我们是不是${evidence}`, `我们${evidence}吗。`]) {
@@ -125,12 +234,14 @@ test('one deferred classifier sample can discover a grounded detail outside heur
     ...pair('刚才聊了一阵子。', '还有什么想讲的吗？'),
     ...pair('窗户那边开始下雨。', '这会儿的雨声怎么样？'),
   ];
+  messages[2].at = 1;
   let calls = 0;
   const providers = {
     learnPersonality() { assert.fail('the legacy classifier must not be called in the same turn'); },
     async learnConversation({ messages: sample }) {
       calls++;
       assert.equal(sample.length, 9);
+      assert.ok(sample.every(message => !Object.hasOwn(message, 'at')));
       return { signals: [{ context: 'casual', trait: 'gentle' }], details: [detail, { kind: 'ritual', evidence: '这个叫法挺有趣' }] };
     },
   };
@@ -144,6 +255,7 @@ test('one deferred classifier sample can discover a grounded detail outside heur
   assert.equal(calls, 1);
   assert.equal(memory.shared, undefined);
   assert.equal(learned.personality.scores.casual.gentle, 1);
+  assert.equal(learned.shared.moments[0].at, 1);
   assert.deepEqual(memoryContextFor(learned, { ...allowed, query: '聊聊柠檬卫星' }).moments, [detail]);
 });
 

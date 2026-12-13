@@ -1,6 +1,6 @@
 import { isPersonalityCue, personalityContext, personalityLabel, personalityTraits, reciprocalPersonalityCue, validatePersonalityObservation } from './personality.mjs';
 import {
-  extractSharedMemory, forgetSharedMemory, isOwnerMemoryStatement, readSharedMemory, rememberSharedMemory, sharedMemoryLabels,
+  consistentRecallSources, extractSharedMemory, forgetSharedMemory, readSharedMemory, rememberSharedMemory, sharedMemoryLabels,
   sharedMemorySource, validateSharedMemoryDetails,
 } from './shared-memory.mjs';
 
@@ -156,10 +156,10 @@ function recentPairs(messages) {
   for (const message of Array.isArray(messages) ? messages.slice(-20) : []) {
     if (message?.role === 'user') {
       const text = typeof message.text === 'string' ? message.text.trim().replace(voicePrefix, '') : '';
-      previous = !message.kind && text && !lookup.test(text) ? text : undefined;
+      previous = !message.kind && text && !lookup.test(text) ? { role: 'user', text, at: message.at } : undefined;
     } else if (message?.role === 'assistant' && message.kind !== 'greeting') {
       if (previous && !message.kind && !message.sources?.length && typeof message.text === 'string' && message.text.trim()) {
-        pairs.push([{ role: 'user', text: previous }, { role: 'assistant', text: message.text.trim() }]);
+        pairs.push([previous, { role: 'assistant', text: message.text.trim() }]);
       }
       previous = undefined;
     }
@@ -236,9 +236,9 @@ export function startMemoryLearning(value, { text, messages, providers, allowed,
     if (providers?.modelConfigured !== false && (typeof providers?.learnConversation === 'function' || typeof providers?.learnPersonality === 'function')) {
       profile.turns = (profile.turns + 1) % SAMPLE_EVERY;
       if (profile.turns === 0 && pairs.length === SAMPLE_EVERY - 1) {
-        recent = [...pairs.flat(), { role: 'user', text: current }];
+        recent = [...pairs.flat(), { role: 'user', text: current, at }];
         if (!recent.some(message => obviousPrivateData.test(message.text))) {
-          sample = recent.map(message => ({ ...message, text: message.text.slice(0, 360) }));
+          sample = recent.map(({ role, text }) => ({ role, text: text.slice(0, 360) }));
         }
       }
     }
@@ -262,7 +262,9 @@ export function startMemoryLearning(value, { text, messages, providers, allowed,
     for (const detail of details) {
       const source = sharedMemorySource(detail, sample);
       const fullSource = recent[sample.lastIndexOf(source)];
-      if (fullSource && sharedMemorySource(detail, [fullSource])) rememberSharedMemory(learned, detail, fullSource.text, at);
+      if (!fullSource || !sharedMemorySource(detail, [fullSource])) continue;
+      const sourceTime = Number.isSafeInteger(fullSource.at) && fullSource.at >= 0 && fullSource.at <= at ? fullSource.at : 0;
+      rememberSharedMemory(learned, detail, fullSource.text, sourceTime);
     }
     return learned;
   })();
@@ -307,26 +309,40 @@ function requestedMomentKind(query) {
 // Drop generic recall phrasing before splitting Chinese text into overlapping pairs.
 // Relative dates alone are insufficient to identify an earlier conversation.
 const recallFraming = /(?:你\s*)?(?:还记得|记不记得|记得)|(?:之前|以前)的?|上次|上回|那次|那天|昨天|昨晚|第一次|(?:是)?在(?:哪里|哪儿|什么地方)/gu;
+const preferenceFraming = /(?:现在)?我(?:现在|一直|平时|曾经|一向)?(?:不再|不|更|最|特别|比较)?(?:喜欢|偏爱)(?:吃|喝)?的?/gu;
+const preferenceQuestion = /^(?:请问|你知道|你猜猜|你猜|你说)?我(?:现在|平时|一直|通常)?(?:最|更|特别|比较)?(?:喜欢|偏爱|爱)(吃|喝|看|听|玩)?(?:什么|啥|哪种)(?:吗|呢|啊|来着|呀)?$/u;
+const positivePreference = /^(?:但是|但|不过|其实)?(?:现在)?我(?:自己|本人)?(?:现在|一直|平时|通常|一向)?(?:更|最|又|特别|比较)?(?:喜欢|偏爱|爱)(吃|喝|看|听|玩)?/u;
 
 // These words identify a category, rather than the particular memory being asked about.
 const recallScaffolding = /(?:我们的梗|我们的|咱们的|那个|那件事|请问|告诉我|是什么|是啥|我们|咱们|一起|下次|暗号|老梗|共同玩笑|老规矩|固定习惯|相处习惯|约好|约定|共同计划)|\b(?:inside joke|code word|our (?:ritual|routine|plans?)|what we agreed|again|please|tell me)\b/giu;
 
-function recallDetails(notes, moments, terms, kindHint) {
+function recallDetails(notes, moments, terms, kindHint, preference) {
+  const current = consistentRecallSources(notes, moments);
   let ranked;
   if (terms === undefined) {
-    ranked = notes.slice(-CONTEXT_NOTE_LIMIT).reverse().map(evidence => ({ evidence }));
+    ranked = current.notes.slice(-CONTEXT_NOTE_LIMIT).reverse().map(evidence => ({ evidence }));
   } else {
-    const ownerMoments = moments.filter(({ evidence }) => isOwnerMemoryStatement(evidence));
-    const rows = [...notes.map((evidence, index) => ({ evidence, index })), ...ownerMoments.map(moment => ({ ...moment, index: moment.id }))];
+    const rows = [...current.notes.map((evidence, index) => ({ evidence, index })), ...current.moments.map(moment => ({ ...moment, index: moment.id }))];
     const candidates = rows.flatMap(row => {
-      let score = 0;
-      for (const term of memoryTerms(row.evidence)) if (terms.has(term)) score++;
+      if (preference) {
+        if (row.kind && row.kind !== 'preference') return [];
+        const match = positivePreference.exec(row.evidence);
+        if (!match || (preference[1] && preference[1] !== match[1])) return [];
+        return [{ ...row, score: 0, hinted: true }];
+      }
+      const matches = [...memoryTerms(row.evidence)].filter(term => terms.has(term));
+      const score = matches.length;
       const hinted = kindHint !== null && row.kind === kindHint;
-      return score || hinted ? [{ ...row, score, hinted }] : [];
+      return score || hinted ? [{ ...row, score, hinted, matches }] : [];
     });
     candidates.sort((a, b) => b.score - a.score || Number(b.hinted) - Number(a.hinted)
       || Number(Boolean(a.kind)) - Number(Boolean(b.kind)) || (b.at ?? 0) - (a.at ?? 0) || b.index - a.index);
-    ranked = candidates;
+    // When a complete name matches (e.g. 草莓酸奶), sharing only its last
+    // pair (酸奶) does not make another flavour relevant. Keep distinct topics.
+    const best = candidates[0];
+    ranked = best?.score >= 3
+      ? candidates.filter(row => row.score !== 1 || !best.matches.includes(row.matches[0]))
+      : candidates;
   }
   const selected = { notes: [], moments: [] };
   const seen = new Set();
@@ -347,15 +363,17 @@ export function memoryContextFor(value, { allowed, privateChat, query, includeNo
   if (!allowed || !privateChat || value?.enabled !== true) return undefined;
   const boundedQuery = typeof query === 'string' ? query.slice(0, QUERY_CHAR_LIMIT) : '';
   const kindHint = includeNotes ? requestedMomentKind(boundedQuery) : null;
-  const subject = boundedQuery.replace(recallFraming, ' ');
+  const question = boundedQuery.replace(recallFraming, ' ');
+  const preference = includeNotes && preferenceQuestion.exec(textKey(question));
+  const subject = question.replace(preferenceFraming, ' ');
   const topic = kindHint ? subject.replace(recallScaffolding, ' ') : subject;
   const terms = includeNotes && query !== undefined ? memoryTerms(topic) : undefined;
   const fallbackKind = kindHint && terms?.size === 0 ? kindHint : null;
-  const loadNotes = includeNotes && (terms === undefined || terms.size > 0 || fallbackKind !== null);
+  const loadNotes = includeNotes && (terms === undefined || terms.size > 0 || fallbackKind !== null || Boolean(preference));
   const memory = readMemory(value, { includeNotes: loadNotes });
   const traits = preferredTraits(memory);
   const personality = preferredPersonality(memory);
-  const { notes, moments } = loadNotes ? recallDetails(memory.notes, memory.shared?.moments ?? [], terms, fallbackKind) : { notes: [], moments: [] };
+  const { notes, moments } = loadNotes ? recallDetails(memory.notes, memory.shared?.moments ?? [], terms, fallbackKind, preference) : { notes: [], moments: [] };
   return traits.length || notes.length || personality.length || moments.length
     ? { traits, notes, ...(personality.length ? { personality } : {}), ...(moments.length ? { moments } : {}) }
     : undefined;

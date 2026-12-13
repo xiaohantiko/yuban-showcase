@@ -3,8 +3,8 @@ import { isMonoChatWave, polishBailianWave } from './bailian-audio.mjs';
 import { bailianBeijingOrigin, bailianVoiceModel, isDesignedVoiceId, readProviderJson, validWave } from './bailian-voice-preview.mjs';
 import { groundedReply } from './grounded-reply.mjs';
 import { reportsCurrentWeather, weatherAnswer, weatherChatText } from './weather.mjs';
-import { companionGreeting, companionGreetingPrompt, companionMemoryMessage, companionPrompt, companionTurnContext, demoCompanionReply, isBareGreeting, validGreeting } from './companion.mjs';
-import { chatCompletionBody } from './model-request.mjs';
+import { companionGreeting, companionGreetingPrompt, companionIntent, companionMemoryMessage, companionPrompt, companionTurnContext, demoCompanionReply, isBareGreeting, validGreeting } from './companion.mjs';
+import { chatCompletionBody, chatCompletionText } from './model-request.mjs';
 import { personalityTraits, validatePersonalityObservation } from './personality.mjs';
 import { sharedMemoryKinds, validateSharedMemoryDetails } from './shared-memory.mjs';
 import { meterModelRequest } from './usage.mjs';
@@ -295,7 +295,7 @@ export function createProviders(env = {}, { fetchImpl = fetch, localAudio, onUsa
   if (elevenlabsVoiceSelected) voiceProvider = elevenlabsVoiceAvailable ? 'elevenlabs' : 'none';
   const braveKey = env.BRAVE_SEARCH_API_KEY?.trim();
 
-  async function complete(system, messages, { timeoutMs = 20_000, retryOverload = false } = {}) {
+  async function complete(system, messages, { timeoutMs = 20_000, retryOverload = false, deliberate = false } = {}) {
     const started = Date.now();
     const signal = AbortSignal.timeout(timeoutMs);
     const options = {
@@ -303,7 +303,7 @@ export function createProviders(env = {}, { fetchImpl = fetch, localAudio, onUsa
       headers: apiHeaders(env.AI_API_KEY),
       redirect: 'manual',
       signal,
-      body: chatCompletionBody(chatEndpoint, model, [{ role: 'system', content: system }, ...messages]),
+      body: chatCompletionBody(chatEndpoint, model, [{ role: 'system', content: system }, ...messages], { deliberate }),
     };
     const label = model === env.AI_API_KEY?.trim() ? null : model;
     const send = () => meterModelRequest({ onUsage, endpoint: chatEndpoint, model: label }, async (reportUsage) => {
@@ -317,9 +317,9 @@ export function createProviders(env = {}, { fetchImpl = fetch, localAudio, onUsa
         phase = '接口响应无效';
         const data = await response.json();
         reportUsage(data?.usage);
-        const content = data?.choices?.[0]?.message?.content;
-        if (typeof content !== 'string' || !content.trim()) throw new ChatModelError('模型没有返回文字');
-        return content.trim().slice(0, 1500);
+        const answer = chatCompletionText(data);
+        if (!answer) throw new ChatModelError('模型没有返回文字');
+        return answer;
       } catch (error) {
         if (error instanceof ChatModelError && !signal.aborted) throw error;
         throw new ChatModelError(chatFailureReason(error, signal, phase));
@@ -445,7 +445,7 @@ export function createProviders(env = {}, { fetchImpl = fetch, localAudio, onUsa
     bailianVoiceSelected, bailianVoiceAvailable, elevenlabsVoiceSelected, elevenlabsVoiceAvailable, deepseekVoiceAvailable,
     voiceAvailable: voiceProvider !== 'none', voiceProvider,
 
-    async reply({ messages, mode, companionName, companionPersona, memoryContext, ownerName, turnContext, timeContext, weatherContext, voiceDelivery, story = false, strict = false }) {
+    async reply({ messages, mode, companionName, companionPersona, memoryContext, ownerName, turnContext, timeContext, weatherContext, voiceDelivery, replyStyle, story = false, strict = false }) {
       const input = messages.findLast((message) => message.role === 'user')?.text?.trim() ?? '';
       const localWeatherAnswer = !strict && weatherAnswer(weatherContext, input);
       if (localWeatherAnswer && (!modelConfigured || weatherContext.status !== 'current')) return { text: localWeatherAnswer };
@@ -465,10 +465,13 @@ export function createProviders(env = {}, { fetchImpl = fetch, localAudio, onUsa
       const observations = strict ? null : companionMemoryMessage(applicableMemory);
       if (observations) history.unshift(observations);
       try {
+        const intent = replyStyle && !strict && !greetingOnly && !weatherContext?.requested
+          ? companionIntent(input) : 'chat';
         const system = companionPrompt({ name: displayName, persona: companionPersona, hasMemory: Boolean(observations), ownerName,
-          turnContext: turnContext ?? companionTurnContext(messages, input), timeContext, weatherContext, sourceMessages: selected, greetingOnly, voiceDelivery });
+          turnContext: turnContext ?? companionTurnContext(messages, input), timeContext, weatherContext, sourceMessages: selected, greetingOnly, voiceDelivery, replyStyle, intent, story });
         const deadline = Date.now() + 20_000;
         let text = await complete(system, history, {
+          deliberate: replyStyle === 'careful' && (intent === 'choice' || intent === 'plan'),
           retryOverload: !strict && Boolean(voiceDelivery) && chatEndpoint.origin === 'https://api.deepseek.com',
         });
         if (voiceDelivery === 'requested' || voiceDelivery === 'available') {

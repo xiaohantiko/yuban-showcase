@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f9f7f8">
+  <meta name="theme-color" content="#f6f8f5">
   <meta name="description" content="宇伴：QQ AI 陪伴中转站。管理连接、语音和主动问候。">
   <title>宇伴 · QQ AI 陪伴中转站</title>
   <link rel="stylesheet" href="/styles.css">
@@ -32,28 +32,50 @@
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 7v5h-5m5 0a8 8 0 1 0-2.4 5.7"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="i-thought" viewBox="0 0 24 24"><path d="M9 18c-1.5-1-4-3.5-4-7a7 7 0 0 1 14 0c0 3.5-2.5 6-4 7H9zm1 3h4m-2-3v-5m-2-2 2 2 2-2"/></symbol>
+    <symbol id="i-memory" viewBox="0 0 24 24"><path d="M12 6c-2-1.8-6-2.3-10-1v14c4-1.4 8-.8 10 1 2-1.8 6-2.4 10-1V5c-4-1.3-8-.8-10 1Zm0 0v14M6 5v6l1.5-1 1.5 1V5"/></symbol>
+    <symbol id="i-tune" viewBox="0 0 24 24"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></symbol>
+    <symbol id="i-pen" viewBox="0 0 24 24"><path d="m15 5 4 4M4 16 17 3a2 2 0 0 1 3 0l1 1a2 2 0 0 1 0 3L8 20l-5 1 1-5ZM14 21h7"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
+    <symbol id="i-leaf" viewBox="0 0 40 40"><path fill="currentColor" stroke="none" d="M20 2C10 2 2 9 2 19c0 4.7 1.6 8.6 4.7 11.7L5.4 37l7.4-2A20 20 0 0 0 20 36c10.5 0 18-7.4 18-17S30.1 2 20 2Z"/><path stroke="white" stroke-width="2.15" d="M10.5 17.2c5.7-.5 9 2.4 9 10M29 11c-5.5-.1-10.5 3-10.5 9.5C25 21 29 17 29 11Z"/></symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24"><path d="M11 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h6m-1-8h11m-5-5 5 5-5 5"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
   </svg>
   <aside class="sidebar">
-    <a class="brand" href="#overview">
-      <span class="brand-portrait"><span class="public-brand-mark" aria-hidden="true">宇</span></span>
-      <span><strong>宇伴</strong><small>QQ AI 陪伴中转站</small></span>
-    </a>
-    <nav aria-label="控制台导航">
+    <a class="brand" href="#overview"><svg aria-hidden="true"><use href="#i-leaf"/></svg><strong>宇伴</strong></a>
+    <button class="tool-action nav-trigger" type="button" id="nav-trigger" aria-label="展开全部导航" aria-expanded="false" aria-controls="console-nav"><svg><use href="#i-chevron"/></svg></button>
+    <nav aria-label="控制台导航" id="console-nav">
       <a href="/admin" id="admin-nav" data-route="admin" hidden><svg><use href="#i-shield"/></svg>管理后台</a>
-      <a href="#overview" data-route="overview" aria-current="page"><svg><use href="#i-home"/></svg>开始使用</a>
-      <a href="#persona" data-route="persona"><svg><use href="#i-heart"/></svg>人设与记忆</a>
-      <a href="#companionship" data-route="companionship"><svg><use href="#i-wave"/></svg>陪伴插件</a>
-      <a href="#greetings" data-route="greetings"><svg><use href="#i-chat"/></svg>主动问候</a>
+      <a href="#overview" data-route="overview" aria-current="page"><svg><use href="#i-home"/></svg>陪伴概览</a>
+      <a href="#connection" data-route="connection"><svg><use href="#i-tune"/></svg>连接设置</a>
+      <span class="nav-label">我的伙伴</span>
+      <a href="#persona" data-route="persona"><svg><use href="#i-heart"/></svg>人设档案</a>
+      <a href="#memory" data-route="memory"><svg><use href="#i-memory"/></svg>相处记忆</a>
+      <a href="#thinking" data-route="thinking"><svg><use href="#i-thought"/></svg>思考方式</a>
+      <a href="#greetings" data-route="greetings"><svg><use href="#i-wave"/></svg>问候与语音</a>
+      <a href="#companionship" data-route="companionship"><svg><use href="#i-chat"/></svg>陪伴插件</a>
+      <span class="nav-label">服务管理</span>
       <a href="#usage" data-route="usage"><svg><use href="#i-usage"/></svg>用量看板</a>
+      <a href="#activity" data-route="activity"><svg><use href="#i-clock"/></svg>运行记录</a>
       <a href="#ai" data-route="ai"><svg><use href="#i-code"/></svg>高级接入</a>
-      <a href="#help" data-route="help"><svg><use href="#i-book"/></svg>使用说明</a>
       <a href="#feedback" id="member-feedback-nav" data-route="feedback" hidden><svg><use href="#i-clipboard"/></svg>问题反馈</a>
     </nav>
-    <footer><span class="dot"></span><span id="sidebar-status">控制台</span><span class="version">v0.1</span></footer>
+    <footer>
+      <span class="account-avatar"><svg><use href="#i-user"/></svg></span>
+      <div><strong class="active-account" id="active-account" hidden></strong><span id="account-role" hidden>管理员</span><span id="sidebar-status">控制台</span></div>
+      <button id="logout" type="button" aria-label="退出登录" title="退出登录" hidden><svg><use href="#i-logout"/></svg></button>
+    </footer>
   </aside>
 
   <main class="main">
-    <header class="topbar"><div><span>工作台</span><i>/</i><strong id="breadcrumb">开始使用</strong></div><div class="topbar-tools"><span class="environment" id="environment"><span class="dot"></span>正在加载</span><span class="active-account" id="active-account" hidden></span><span class="badge neutral account-role" id="account-role" hidden>管理员</span><button class="button subtle" id="logout" type="button" hidden>退出登录</button></div></header>
+    <header class="topbar">
+      <strong id="breadcrumb">陪伴概览</strong>
+      <div class="topbar-tools">
+        <span class="environment" id="environment" role="status"><span class="dot"></span>正在加载</span>
+        <button class="tool-action" id="sync-now" type="button" title="刷新状态" aria-label="刷新状态"><svg><use href="#i-refresh"/></svg></button>
+        <a class="tool-action" href="#help" data-route="help" aria-label="使用说明" title="使用说明"><svg><use href="#i-info"/></svg></a>
+      </div>
+    </header>
     <section class="page subpage" id="admin" aria-labelledby="admin-title" hidden>
       <div class="page-intro usage-intro">
         <h1 id="admin-title">管理后台</h1>
@@ -83,12 +105,59 @@
     </section>
 
     <section class="page" id="overview">
-      <div class="hero">
-        <div class="hero-copy"><span class="eyebrow"><svg><use href="#i-qq"/></svg> QQ AI 陪伴中转站</span><h1>把陪伴，留在 QQ 里。</h1><p>连上云端、选一个 AI，再接入 QQ 机器人。用你的 QQ 完成一次认领，就能开始聊。</p></div>
-        <div class="hero-art" aria-hidden="true"><span class="orbit"></span><span class="star star-one">✦</span><span class="star star-two">✧</span><span class="star star-three">✦</span><span class="hero-portrait"><span class="public-brand-mark" aria-hidden="true">宇</span></span></div>
+      <section class="partner-cover" aria-labelledby="partner-name">
+        <div class="partner-info">
+          <div class="partner-heading">
+            <div class="partner-avatar"><span class="public-brand-mark" aria-hidden="true">宇</span></div>
+            <div>
+              <div class="partner-title"><h1 id="partner-name">我的伙伴</h1><span id="partner-status">正在同步</span></div>
+              <p id="partner-model">读取模型与语音设置…</p>
+            </div>
+          </div>
+          <div class="cover-actions">
+            <a href="#persona" class="button primary"><svg><use href="#i-pen"/></svg>编辑人设</a>
+            <a href="#connection" class="button subtle"><svg><use href="#i-tune"/></svg>连接设置</a>
+          </div>
+        </div>
+      </section>
+      <a id="next-step" class="notice-strip" href="#connection" hidden><svg><use href="#i-info"/></svg><span></span><svg><use href="#i-chevron"/></svg></a>
+      <div class="partner-links">
+        <a class="card shortcut journal" href="#memory">
+          <div><span class="feature-icon"><svg><use href="#i-memory"/></svg></span>相处记忆<svg><use href="#i-chevron"/></svg></div>
+          <strong id="home-memory">读取中</strong><span id="home-memory-caption">授权后按话题回忆</span>
+        </a>
+        <a class="card shortcut mind" href="#thinking">
+          <div><span class="feature-icon"><svg><use href="#i-thought"/></svg></span>思考方式<svg><use href="#i-chevron"/></svg></div>
+          <strong id="home-style">读取中</strong><span id="home-style-caption">根据聊天内容调整回复</span>
+        </a>
+        <a class="card shortcut sun" href="#greetings">
+          <div><span class="feature-icon"><svg><use href="#i-sun"/></svg></span>主动问候<svg><use href="#i-chevron"/></svg></div>
+          <strong id="home-outreach">读取中</strong><span id="home-outreach-caption">读取问候规则…</span>
+        </a>
       </div>
+      <div class="dashboard-panels">
+        <section class="card trend" aria-labelledby="trend-title">
+          <div class="panel-heading">
+            <h2 id="trend-title">近 7 天用量</h2>
+            <div class="metric-picker" role="group" aria-label="用量指标">
+              <button type="button" data-metric="requests" aria-pressed="true">请求</button>
+              <button type="button" data-metric="totalTokens" aria-pressed="false">Token</button>
+            </div>
+          </div>
+          <div class="chart-total"><strong id="trend-total">—</strong><span id="trend-unit">次请求</span><a class="link" href="#usage">用量详情 <svg><use href="#i-chevron"/></svg></a></div>
+          <div id="trend-chart" class="trend-chart"></div>
+          <div id="trend-days" class="trend-days"></div>
+        </section>
+        <section class="card recent">
+          <div class="panel-heading"><h2>最近动态</h2><a class="link" href="#activity">全部记录 <svg><use href="#i-chevron"/></svg></a></div>
+          <ul id="recent-events"></ul>
+        </section>
+      </div>
+    </section>
+
+    <section class="page subpage" id="connection" hidden>
       <section class="section" aria-labelledby="connect-title">
-        <div class="section-title"><h2 id="connect-title">三步开始</h2><a class="link" href="#help">第一次用？看说明 <svg><use href="#i-chevron"/></svg></a></div>
+        <div class="section-title"><h2 id="connect-title">接入 QQ 机器人</h2><a class="link" href="#help">接入指南 <svg><use href="#i-chevron"/></svg></a></div>
         <div class="setup-list">
           <details class="card setup-step" id="step-cloud" open>
             <summary><span class="step-number">1</span><span class="step-label"><strong>连接云端</strong><small>填入部署后拿到的宇伴网址</small></span><span class="badge neutral" id="step-cloud-status">读取中</span><svg class="step-arrow"><use href="#i-chevron"/></svg></summary>
@@ -115,7 +184,7 @@
                 <summary>语音回复怎么接入</summary>
                 <p id="setup-provider-voice" aria-live="polite"></p>
                 <a id="setup-provider-voice-docs" class="link guide-link" target="_blank" rel="noreferrer" hidden>查看官方语音文档</a>
-                <p>语音可以单独选服务商。到<a class="link" href="#greetings">主动问候的语音设置</a>可启用 ElevenLabs 的 Akane、百炼定制音色或已接入的 DeepSeek 海星，并选择聊天回复方式。</p>
+                <p>语音可以单独选服务商。到<a class="link" href="#greetings">问候与语音</a>可启用 ElevenLabs 的 Akane、百炼定制音色或已接入的 DeepSeek 海星，并选择聊天回复方式。</p>
               </details>
             </div>
           </details>
@@ -156,7 +225,7 @@
             </div>
           </details>
         </div>
-        <div class="setup-finished" id="setup-finished" hidden><svg><use href="#i-check"/></svg><div><strong>主人已认领，可以开始聊天</strong><p>去 QQ 给机器人发一句「今天有点累，想说说话」。想换个聊天语气，打开「人设与记忆」。</p></div><a class="link" href="#persona">去设置人设 <svg><use href="#i-chevron"/></svg></a></div>
+        <div class="setup-finished" id="setup-finished" hidden><svg><use href="#i-check"/></svg><div><strong>主人已认领，可以开始聊天</strong><p>去 QQ 给机器人发一句「今天有点累，想说说话」。想换个聊天语气，打开「人设档案」。</p></div><a class="link" href="#persona">去设置人设 <svg><use href="#i-chevron"/></svg></a></div>
       </section>
       <details class="technical-overview"><summary>查看服务状态和运行记录</summary>
       <div class="card-grid">
@@ -172,7 +241,7 @@
             <li><svg><use href="#i-book"/></svg><span>资料查询</span><span id="search-status" class="badge neutral">读取中</span></li>
             <li><svg><use href="#i-wave"/></svg><span>语音回复</span><span id="voice-status" class="badge neutral">读取中</span></li>
           </ul>
-          <div class="card-footer overview-links"><a class="link" href="#ai">查看高级接入 <svg><use href="#i-chevron"/></svg></a><a class="link" href="#persona">人设与记忆 <svg><use href="#i-chevron"/></svg></a></div>
+          <div class="card-footer overview-links"><a class="link" href="#ai">查看高级接入 <svg><use href="#i-chevron"/></svg></a><a class="link" href="#persona">人设档案 <svg><use href="#i-chevron"/></svg></a></div>
         </section>
       </div>
       <p class="aside-note">OneBot（可选） <span class="badge neutral" id="onebot-status">未配置</span></p>
@@ -181,7 +250,7 @@
     </section>
 
     <section class="page subpage" id="ai" hidden>
-      <div class="page-intro"><span class="eyebrow"><svg><use href="#i-code"/></svg> 模型与调用</span><h1>高级接入</h1><p>在这里管理便携插件、模型和对外接口。只想接上 QQ，可以回到「开始使用」。</p></div>
+      <div class="page-intro"><span class="eyebrow"><svg><use href="#i-code"/></svg> 模型与调用</span><h1>高级接入</h1><p>在这里管理便携插件、模型和对外接口。只想接上 QQ，可以回到「连接设置」。</p></div>
       <section class="card ai-card model-card" aria-labelledby="ai-model-title">
         <div class="card-title"><h2 id="ai-model-title">可接入模型</h2><span class="badge neutral" id="ai-model-status">读取中</span></div>
         <p id="active-model">选择一个模型查看配置。模型密钥只填在云端。</p>
@@ -233,43 +302,80 @@
       <p class="aside-note"><svg><use href="#i-info"/></svg> 模型密钥和接口口令保存在云端。接口返回内容给调用方，QQ 消息仍通过机器人回调处理。</p>
     </section>
 
-    <section class="page subpage" id="persona" hidden>
-      <div class="page-intro"><span class="eyebrow"><svg><use href="#i-heart"/></svg> 陪伴方式</span><h1>人设与记忆</h1><p>写下你想怎样相处。熟悉彼此的过程，可以留给日常聊天。</p></div>
-      <form class="persona-form" id="companion-settings" aria-labelledby="companion-title">
-        <section class="card ai-card" aria-labelledby="companion-title">
-          <div class="card-title"><h2 id="companion-title">自定义人设</h2></div>
+    <form class="page subpage persona-form" id="companion-settings" hidden>
+      <section id="persona" aria-labelledby="companion-title" hidden>
+        <div class="card ai-card">
+          <div class="card-title"><h2 id="companion-title">你希望怎样相处？</h2></div>
           <div class="persona-fields">
-            <label for="companion-name"><strong>陪伴昵称</strong><small>保存后用于这个账号接下来的 QQ 对话。留空时沿用云端默认昵称。</small></label>
+            <label for="companion-name"><strong>陪伴昵称</strong><small>留空时使用默认昵称</small></label>
             <input id="companion-name" name="companionName" maxlength="20" placeholder="小宇" autocomplete="off">
             <details class="persona-writing" id="qq-name-guide">
               <summary>QQ 好友列表也想显示这个名字？</summary>
               <p>登录后，在「我的机器人」找到对应的机器人，点「编辑」粘贴名称并确认。QQ 会按平台规则更新资料。</p>
               <div class="setup-actions"><code id="qq-profile-name"></code><button class="button subtle" type="button" id="copy-qq-profile-name" disabled>复制已保存昵称</button><a class="link" href="https://q.qq.com/qqbot/openclaw/" target="_blank" rel="noopener noreferrer">打开 QQ 开放平台</a></div>
             </details>
-            <label for="companion-persona"><strong>你想怎样相处</strong><small>可以随时修改，也可以留空。</small></label>
-            <textarea id="companion-persona" name="companionPersona" maxlength="1000" rows="5" placeholder="用你自己的话写下关系、说话方式和相处边界。" aria-describedby="persona-count"></textarea>
+            <label for="companion-persona"><strong>性格和相处方式</strong><small>写下说话习惯、生活细节和边界</small></label>
+            <textarea id="companion-persona" name="companionPersona" maxlength="1000" rows="9" placeholder="用你自己的话写下关系、说话方式和相处边界。" aria-describedby="persona-count"></textarea>
             <div class="persona-field-footer"><button type="button" class="link" id="import-persona">导入 AGENT.md 或 SOUL.md <svg><use href="#i-chevron"/></svg></button><span class="persona-count" id="persona-count">0 / 1000</span></div>
           </div>
           <details class="persona-writing"><summary>人设怎么写</summary><p>先写你希望彼此是什么关系，平时怎么称呼。想到开心或甜蜜的时刻，可以写你喜欢怎样分享好消息、表达在意。闹别扭或意见不同时，你希望先听彼此说完，还是把感受直说出来？也可以加一句你在意的边界。</p></details>
-        </section>
-        <section class="card ai-card memory-card" aria-labelledby="memory-title">
-          <div class="card-title"><h2 id="memory-title">相处记忆</h2><label class="memory-permission" for="memory-enabled">允许开启<input type="checkbox" id="memory-enabled" name="memoryEnabled" class="switch-input" checked></label></div>
-          <p>主人在 QQ 私聊发一次「开启记忆」，之后照常聊。小宇会从聊天里挑出你们的暗号、习惯、约好的计划和偏好，留下简短的记忆，聊到相关话题时再想起来。普通对话只保留最近一段。</p>
-          <p class="memory-note">比如你顺口说「以后我们就把加班叫打怪吧」，之后再聊「今天又去打怪了」，小宇就能接上这个梗。</p>
+        </div>
+        <aside class="card profile-preview">
+          <div class="profile-cover"></div>
+          <div class="partner-avatar"><span class="public-brand-mark" aria-hidden="true">宇</span></div>
+          <h2 id="profile-name">我的伙伴</h2>
+          <p id="profile-description"></p>
+          <a href="#thinking" class="link">调整思考方式 <svg><use href="#i-chevron"/></svg></a>
+        </aside>
+      </section>
+      <section class="card ai-card memory-card" id="memory" aria-labelledby="memory-title" hidden>
+        <div class="card-title"><h2 id="memory-title">共同记忆</h2><label class="memory-permission" for="memory-enabled">允许使用记忆<input type="checkbox" id="memory-enabled" name="memoryEnabled" class="switch-input" checked></label></div>
+        <p id="memory-status" role="status"></p>
+        <div id="memory-summary" hidden>
+          <div class="memory-total"><strong id="memory-count"></strong> 条长期记忆</div>
+          <div class="memory-rail" id="memory-rail" aria-hidden="true"></div>
+          <ul class="memory-categories" id="memory-categories"></ul>
+        </div>
+        <div class="recall-note"><svg><use href="#i-shield"/></svg><div><strong>在已认领的 QQ 里查看原文</strong><p>私聊发送「查看相处记忆」即可翻阅。管理台只显示分类和数量。</p></div></div>
+        <div class="setup-actions">
+          <button type="button" class="link" id="import-memory">从 DSH 摘要挑选记忆 <svg><use href="#i-chevron"/></svg></button>
+        </div>
+        <details class="persona-writing" id="memory-guide">
+          <summary>如何在 QQ 里查看、更正或删除记忆？</summary>
           <dl class="memory-commands" aria-label="QQ 私聊记忆命令">
             <div><dt><code>开启记忆</code></dt><dd>开始积累聊天里的小事和相处习惯。</dd></div>
             <div><dt><code>查看相处记忆</code></dt><dd>看聊天里留下的小事。命令后加空格和页码可翻页。</dd></div>
             <div><dt><code>忘记 小事1</code></dt><dd>删掉指定小事，数字换成查看时显示的编号。</dd></div>
-            <div><dt><code>查看记忆</code></dt><dd>看学到的相处方式和你单独交代的笔记。</dd></div>
+            <div><dt><code>查看记忆</code></dt><dd>查看相处方式和单独记下的笔记。</dd></div>
+            <div><dt><code>忘记 1</code></dt><dd>删除一条手动笔记，数字换成笔记编号。</dd></div>
             <div><dt><code>清空记忆</code></dt><dd>清除记忆和近期对话，保留开关状态。</dd></div>
             <div><dt><code>关闭记忆</code></dt><dd>一并清除，并停止积累长期记忆。</dd></div>
           </dl>
-          <p class="memory-note">有特别想留下的内容，也可以发「记住 内容」单独存为笔记。</p>
-          <button type="button" class="link import-link" id="import-memory">从 DSH 摘要挑选记忆 <svg><use href="#i-chevron"/></svg></button>
-          <div class="companion-actions"><span id="companion-note">保存后应用于下一条陪伴回复。</span><button type="submit" class="button primary" id="save-companion" disabled>保存人设与记忆设置</button></div>
-        </section>
-      </form>
-    </section>
+          <p class="memory-note">控制台开关只会暂停使用记忆。QQ 里的「关闭记忆」会清除已存内容和对话上下文。</p>
+          <p>改口时可以直接说「我现在不喜欢喝奶茶了」。也可以发「记住 内容」单独存为笔记。</p>
+        </details>
+      </section>
+      <section id="thinking" aria-labelledby="think-title" hidden>
+        <div class="card ai-card">
+          <div class="card-title"><h2 id="think-title">回复时，怎么拿捏分寸？</h2></div>
+          <p>选择默认的回复方式。聊天中如果你提出了具体要求，会优先照你的意思来。</p>
+          <fieldset id="style-choices" aria-label="默认思考方式">
+            <label><input type="radio" name="replyStyle" value="auto" checked><svg><use href="#i-thought"/></svg><strong>智能切换</strong><span>闲聊时轻松接话，碰到难题再慢慢理清。</span></label>
+            <label><input type="radio" name="replyStyle" value="quick"><svg><use href="#i-chat"/></svg><strong>轻快简短</strong><span>先回最想说的一句，给你留出接话的空间。</span></label>
+            <label><input type="radio" name="replyStyle" value="careful"><svg><use href="#i-book"/></svg><strong>细致梳理</strong><span>多想一层，分清已知情况和需要问你的地方。</span></label>
+          </fieldset>
+          <p id="reasoning-note" hidden>使用官方 DeepSeek Flash 或 V4 Pro 时，选择「细致梳理」会在比较选项、分析问题或做计划时启用轻量推理，可能多用一些 Token，也会等久一点。闲聊和倾诉保持原有节奏。</p>
+          <p id="style-disabled" hidden>云端升级后可以设置思考方式。</p>
+        </div>
+        <div class="card ai-card style-demo">
+          <div class="card-title"><h2>看看区别</h2><select id="style-scenario" aria-label="示例场景"><option value="choice">遇到难题</option><option value="tired">心情低落</option><option value="recall">回忆往事</option></select></div>
+          <p id="style-question"></p>
+          <blockquote id="style-example" aria-live="polite"></blockquote>
+          <small>文案示例。实际回复会结合你写的人设和当时的对话。</small>
+        </div>
+      </section>
+      <div class="companion-actions"><span id="companion-note" role="status"></span><button type="button" class="button subtle" id="revert-companion" hidden>撤销修改</button><button type="submit" class="button primary" id="save-companion" disabled>保存更改</button></div>
+    </form>
 
     <section class="page subpage" id="companionship" aria-labelledby="companionship-title" hidden>
       <div class="page-intro"><h1 id="companionship-title">陪伴插件</h1><p>选择你愿意在 QQ 私聊里分享什么，以及什么时候可以来找你。</p></div>
@@ -409,10 +515,18 @@
 
     <section class="page subpage" id="help" hidden>
       <div class="page-intro"><span class="eyebrow"><svg><use href="#i-book"/></svg> 新手说明</span><h1>第一次用宇伴</h1><p>App 用来设置。日常聊天、查资料、听语音，都在 QQ 里。</p></div>
-      <section class="card ai-card" aria-labelledby="help-start-title"><div class="card-title"><h2 id="help-start-title">先准备这三样</h2></div><ol class="guide-steps"><li><strong>宇伴云端网址。</strong>还没有的话，先部署一次，把部署后的 HTTPS 网址和管理口令拿到手。<a href="https://github.com/xiaohantiko/yuban-showcase#本地运行" target="_blank" rel="noreferrer">查看部署说明</a>。</li><li><strong>任意一家 AI 的 API 密钥。</strong>有哪家的就选哪家；不需要为其他模型注册账号。宇伴会用它测试一条很短的回复。</li><li><strong>一个 QQ 机器人。</strong>到 <a href="https://q.qq.com/" target="_blank" rel="noreferrer">QQ 开放平台</a>创建，找到 AppID 和 ClientSecret，回宇伴按提示验证、复制回调地址。</li></ol><a class="button primary" href="#overview">回到三步向导</a></section>
-      <section class="card ai-card" aria-labelledby="help-owner-title"><div class="card-title"><h2 id="help-owner-title">第一次私聊，先认领主人</h2></div><ol class="guide-steps"><li>在「开始使用 → 连接 QQ → 认领主人」填一个可选称呼，点击「生成认领码」。</li><li>复制整条认领消息，用你自己的 QQ 在机器人私聊里发送。认领码 10 分钟内有效，只能用一次。</li><li>看到认领成功的回复，就可以开始聊天。之后可在 QQ 私聊发「叫我 小韩」修改称呼。</li></ol><p class="import-help">宇伴会绑定发出有效认领码的 QQ 账号。别人先发消息，或说「我是你主人」，都不会改变身份。</p></section>
+      <section class="card ai-card" aria-labelledby="help-start-title"><div class="card-title"><h2 id="help-start-title">先准备这三样</h2></div><ol class="guide-steps"><li><strong>宇伴云端网址。</strong>已登录的用户可以跳过这步。如果自己搭建服务，请先准备好 HTTPS 网址。<a href="https://github.com/xiaohantiko/yuban-showcase#本地运行" target="_blank" rel="noreferrer">查看部署说明</a>。</li><li><strong>任意一家 AI 的 API 密钥。</strong>有哪家的就选哪家；不需要为其他模型注册账号。宇伴会用它测试一条很短的回复。</li><li><strong>一个 QQ 机器人。</strong>到 <a href="https://q.qq.com/" target="_blank" rel="noreferrer">QQ 开放平台</a>创建，找到 AppID 和 ClientSecret，回宇伴按提示验证、复制回调地址。</li></ol><a class="button primary" href="#connection">打开连接设置</a></section>
+      <section class="card ai-card" aria-labelledby="help-owner-title"><div class="card-title"><h2 id="help-owner-title">第一次私聊，先认领主人</h2></div><ol class="guide-steps"><li>在「连接设置 → 连接 QQ → 认领主人」填一个可选称呼，点击「生成认领码」。</li><li>复制整条认领消息，用你自己的 QQ 在机器人私聊里发送。认领码 10 分钟内有效，只能用一次。</li><li>看到认领成功的回复，就可以开始聊天。之后可在 QQ 私聊发「叫我 小韩」修改称呼。</li></ol><p class="import-help">宇伴会绑定发出有效认领码的 QQ 账号。别人先发消息，或说「我是你主人」，都不会改变身份。</p></section>
       <section class="card ai-card" aria-labelledby="help-chat-title"><div class="card-title"><h2 id="help-chat-title">认领后，直接在 QQ 发消息</h2></div><p>分几条讲同一件事就好。宇伴会看上下文和停顿，等你说得差不多再一起回；有时也会连发两三条短消息。</p><dl class="guide-examples"><div><dt>「今天有点累，想说说话」</dt><dd>开始陪伴聊天。</dd></div><div><dt>「帮我查一下极光怎么形成」</dt><dd>查资料并返回来源。</dd></div><div><dt>「用语音回复：给我讲个故事」</dt><dd>本条用语音，需要先接入语音服务。</dd></div><div><dt>「之后都用语音」或「我们还是打字聊吧」</dt><dd>在已绑定的 QQ 私聊切换后续回复方式。</dd></div><div><dt>「开启记忆」或「开启问候」</dt><dd>分别打开相处记忆和主动问候，随时能关。</dd></div></dl></section>
-      <section class="card ai-card" aria-labelledby="help-extra-title"><div class="card-title"><h2 id="help-extra-title">碰到问题时</h2></div><details class="ai-example"><summary>只想试试，需要部署吗？</summary><p>可以离线写人设和查看安装清单。QQ 收发和主动问候需要部署。</p></details><details class="ai-example"><summary>为什么已经填了机器人，QQ 还是没回复？</summary><p>先检查向导里的回调状态，再确认 QQ 平台订阅了单聊消息。发一条测试后，到<a href="#activity">运行记录</a>看收发结果。</p></details><details class="ai-example"><summary>我在用 GPT，原来的 DSH 插件怎么用？</summary><p>在「人设与记忆」导入 AGENT.md、SOUL.md 或挑选记忆摘要，GPT 模型就能使用这些内容。添加便携插件后，按提示选择内容并确认保存。</p></details></section>
+      <section class="card ai-card" aria-labelledby="help-companion-title">
+        <div class="card-title"><h2 id="help-companion-title">让伙伴越聊越熟</h2></div>
+        <dl class="guide-examples">
+          <div><dt><a class="link" href="#persona">人设档案</a></dt><dd>写下对方的性格、称呼和说话习惯。角色的经历和你的经历会分开处理。</dd></div>
+          <div><dt><a class="link" href="#memory">相处记忆</a></dt><dd>在已认领的 QQ 私聊发送一次「开启记忆」，之后日常聊天就可以自然积累偏好与约定。控制台里暂停使用会保留记录。</dd></div>
+          <div><dt><a class="link" href="#thinking">思考方式</a></dt><dd>选择你喜欢的回应节奏，切换场景对比示例。这里不切换模型，也不会为查看示例消耗 Token。</dd></div>
+        </dl>
+      </section>
+      <section class="card ai-card" aria-labelledby="help-extra-title"><div class="card-title"><h2 id="help-extra-title">碰到问题时</h2></div><details class="ai-example"><summary>只想试试，需要部署吗？</summary><p>可以离线写人设和查看安装清单。QQ 收发和主动问候需要部署。</p></details><details class="ai-example"><summary>为什么已经填了机器人，QQ 还是没回复？</summary><p>先检查向导里的回调状态，再确认 QQ 平台订阅了单聊消息。发一条测试后，到<a href="#activity">运行记录</a>看收发结果。</p></details><details class="ai-example"><summary>我在用 GPT，原来的 DSH 插件怎么用？</summary><p>在「人设档案」导入 AGENT.md、SOUL.md，或去「相处记忆」挑选记忆摘要，GPT 模型就能使用这些内容。添加便携插件后，按提示选择内容并确认保存。</p></details></section>
     </section>
 
     <section class="page subpage" id="feedback" aria-labelledby="member-feedback-title" hidden>

@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } from 'node:crypto';
 import { bailianVoiceModel, isDesignedVoiceId, bailianBeijingOrigin, readProviderJson } from './bailian-voice-preview.mjs';
-import { chatCompletionBody } from './model-request.mjs';
+import { chatCompletionBody, chatCompletionText } from './model-request.mjs';
 import { meterModelRequest } from './usage.mjs';
 import { akaneVoiceId, ElevenLabsSpeechError, synthesizeAkane } from './providers.mjs';
 
@@ -109,7 +109,7 @@ async function verify(kind, value, fetchImpl, onUsage) {
       if (!response.ok) throw new Error();
       const result = await response.json();
       if (model) reportUsage(result?.usage);
-      if (model ? !configuredSecret(result?.choices?.[0]?.message?.content)
+      if (model ? !chatCompletionText(result)
         : !configuredSecret(result?.access_token) || !Number.isFinite(Number(result?.expires_in)) || Number(result.expires_in) <= 0) throw new Error();
     }
     if (model) {

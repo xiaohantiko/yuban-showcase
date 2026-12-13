@@ -5,8 +5,9 @@ import { voiceDesignRoute, voiceDesignResponse, voiceSelectionRoute, voiceSelect
 import { deliverReply } from './chat-delivery.mjs';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
-import { gzipSync } from 'node:zlib';
-import { readFile } from 'node:fs/promises';
+import { gzip } from 'node:zlib';
+import { promisify } from 'node:util';
+import { readFile, stat } from 'node:fs/promises';
 import { isIP } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { join, resolve } from 'node:path';
@@ -18,6 +19,7 @@ import { openState, ownerChannelKey as channelKey } from './state.mjs';
 import { createDshRelay, isDshCommand } from './dsh.mjs';
 import { configuredGptToolToken, createGptOpenAPI, gptChainAboutRoute, gptSchemaRoute, handleGptChainAbout, hasGptToolBearer } from './gpt-actions.mjs';
 import { handleMemoryCommand, memoryContextFor } from './memory.mjs';
+import { memorySummary, memorySummaryRoute } from './memory-summary.mjs';
 import { replyToOwner } from './owner-chat.mjs';
 import { containsClaimCode, createOwnerClaim, matchesOwner, ownerIdentity, ownerStatus, parseOwnerCommand } from './owner.mjs';
 import { handleAIReply } from './ai-api.mjs';
@@ -42,9 +44,12 @@ const DAY = 86_400_000;
 const STORY_FLUSH = Symbol('story-flush');
 const OWNER_ROUTE = '/api/owner';
 const OWNER_CODE_ROUTE = `${OWNER_ROUTE}/code`;
-const compressedFiles = new Map();
+const SCENE_PATH = '/assets/suzhou-31aa83175d59.webp';
+const compress = promisify(gzip);
+// Share only the static file contents from TYPES, never a user response.
+const assets = new Map();
 const LOGIN_ASSETS = new Set([
-  '/login', '/login.js', '/login.css', '/styles.css',
+  '/login', '/login.js', '/login.css', '/styles.css', SCENE_PATH,
   '/assets/altcha.js', '/assets/altcha.css', '/assets/altcha-worker.js', '/assets/altcha-zh.js', '/assets/altcha-license.txt',
 ]);
 const tenantQQRoute = /^\/t\/([0-9a-f]{32})\/api\/qq\/webhook$/;
@@ -61,6 +66,7 @@ const TYPES = new Map([
   ['/dsh-catalog.js', ['dsh-catalog.js', 'text/javascript; charset=utf-8']],
   ['/dsh-portable.js', ['dsh-portable.js', 'text/javascript; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
+  [SCENE_PATH, [SCENE_PATH.slice(1), 'image/webp']],
   ['/assets/altcha.js', ['../node_modules/altcha/dist/external/altcha.min.js', 'text/javascript; charset=utf-8']],
   ['/assets/altcha.css', ['../node_modules/altcha/dist/external/altcha.css', 'text/css; charset=utf-8']],
   ['/assets/altcha-worker.js', ['../node_modules/altcha/dist/workers/pbkdf2.js', 'text/javascript; charset=utf-8']],
@@ -123,15 +129,31 @@ function acceptsGzip(header = '') {
     return parameter === undefined || Number(parameter.replace(/^q\s*=\s*/, '')) > 0;
   });
 }
+async function currentAsset(file) {
+  const location = new URL(file, webRoot);
+  const { dev, ino, size, mtimeNs, ctimeNs } = await stat(location, { bigint: true });
+  const revision = [dev, ino, size, mtimeNs, ctimeNs].join(':');
+  const cached = assets.get(file);
+  if (cached?.revision === revision) return cached.content;
+  const content = readFile(location).then(body => ({
+    body, tag: '"' + createHash('sha256').update(body).digest('base64url') + '"',
+  }));
+  assets.set(file, { revision, content });
+  try { return await content; }
+  catch (error) {
+    if (assets.get(file)?.content === content) assets.delete(file);
+    throw error;
+  }
+}
 async function serveAsset(req, res, path) {
   const [file, type] = TYPES.get(path);
-  const body = await readFile(new URL(file, webRoot));
+  const asset = await currentAsset(file);
+  const { body, tag } = asset;
   const page = path === '/' || path === '/login';
-  const cache = page ? 'no-store' : 'private, no-cache';
+  const cache = page ? 'no-store' : path === SCENE_PATH ? 'private, max-age=31536000, immutable' : 'private, no-cache';
   const headers = { 'Content-Type': type, 'Cache-Control': cache };
   const compressible = type.startsWith('text/') && body.length >= 1024;
   if (compressible) headers.Vary = 'Accept-Encoding';
-  const tag = '"' + createHash('sha256').update(body).digest('base64url') + '"';
   if (!page) {
     headers.ETag = 'W/' + tag;
     const candidates = (req.headers['if-none-match'] || '').split(',').map(value => value.trim().replace(/^W\//, ''));
@@ -143,13 +165,12 @@ async function serveAsset(req, res, path) {
   if (file.startsWith('../node_modules/altcha/dist/')) headers.Link = '</assets/altcha-license.txt>; rel="license"';
   let payload = body;
   if (compressible && acceptsGzip(req.headers['accept-encoding'])) {
-    let compressed = compressedFiles.get(path);
-    if (compressed?.tag !== tag) {
-      compressed = { tag, bytes: gzipSync(body) };
-      compressedFiles.set(path, compressed);
-    }
+    asset.compressed ??= compress(body).catch(error => {
+      delete asset.compressed;
+      throw error;
+    });
     headers['Content-Encoding'] = 'gzip';
-    payload = compressed.bytes;
+    payload = await asset.compressed;
   }
   headers['Content-Length'] = payload.length;
   res.writeHead(200, headers);
@@ -339,6 +360,7 @@ function createRelay({ env, stateFile, sharedWeather, providers: injectedProvide
       ...(overview && { overview: {
         setup: runtime.status,
         owner: showOwner ? ownerStatus(owner, state.ownerClaim, clock()) : null,
+        ...(username && { memory: memorySummary({ owner, settings: state.settings, memory: thread?.memory }) }),
       } }),
       runtime: 'local',
       stats: { conversations: Number(Boolean(thread)), optedIn: Number(Boolean(thread?.optedIn)) },
@@ -820,6 +842,7 @@ function createRelay({ env, stateFile, sharedWeather, providers: injectedProvide
         const secure = Boolean(req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https');
         const loopback = isLoopback(req);
         if (!secure && !loopback) fail(403, '请通过 HTTPS 打开宇伴。');
+        if (method === 'GET' && LOGIN_ASSETS.has(path)) return await serveAsset(req, res, path);
         const headers = new Headers(req.headers);
         const sameOrigin = consoleOriginMatches(req, secure);
         const authResponse = await consoleAuth.handle({
@@ -828,7 +851,6 @@ function createRelay({ env, stateFile, sharedWeather, providers: injectedProvide
           clientKey: req.socket.remoteAddress ?? 'unknown',
         });
         if (authResponse) return await sendAuthResponse(res, authResponse);
-        if (method === 'GET' && LOGIN_ASSETS.has(path)) return await serveAsset(req, res, path);
         username = await consoleAuth.authenticate(headers, { secure });
         if (!username) return requireLogin(res, path, method);
         if (!['GET', 'HEAD'].includes(method) && !sameOrigin) fail(403, '不接受跨站请求');
@@ -866,6 +888,18 @@ function createRelay({ env, stateFile, sharedWeather, providers: injectedProvide
           if (!res.destroyed) return await sendAuthResponse(res, result);
           return;
         } finally { res.off('close', cancel); }
+      }
+      if (path === memorySummaryRoute) {
+        if (!username) return requireLogin(res, path, method);
+        if (!ownerManagementIsSecure(req)) fail(403, '请通过 HTTPS 查看记忆。');
+        if (method !== 'GET') return send(res, 405, { error: '请使用 GET 请求。' }, { Allow: 'GET' });
+        const expected = req.headers['x-yuban-account'];
+        if (expected && expected !== encodeURIComponent(username)) return requireLogin(res, path, method);
+        const runtime = await services();
+        requireActive();
+        const owner = currentOwner(runtime);
+        const memory = owner?.transport === 'qq' ? state.channels[channelKey(owner)]?.memory : null;
+        return send(res, 200, memorySummary({ owner, settings: state.settings, memory }));
       }
       if (path === OWNER_ROUTE || path === OWNER_CODE_ROUTE) {
         if (!authToken) fail(503, '请先设置宇伴控制台管理口令。');
@@ -936,6 +970,8 @@ function createRelay({ env, stateFile, sharedWeather, providers: injectedProvide
         return send(res, 200, weatherStatus(state.settings, owner, clock(), providerAvailable));
       }
       if (method === 'GET' && path === '/api/state') {
+        const expected = req.headers['x-yuban-account'];
+        if (expected && (!username || expected !== encodeURIComponent(username))) return requireLogin(res, path, method);
         const overview = new URL(req.url, 'http://localhost').searchParams.get('view') === 'overview' && ownerManagementIsSecure(req);
         return send(res, 200, await snapshot(username, endpoints, account, { overview, showOwner: Boolean(authToken) }));
       }
@@ -1039,6 +1075,11 @@ function createRelay({ env, stateFile, sharedWeather, providers: injectedProvide
           await balanceMonitor.snapshot(owner?.transport === 'qq' ? channelKey(owner) : null));
       }
       if (method === 'GET' && path === '/api/usage') {
+        if (new URL(req.url, 'http://localhost').searchParams.get('view') === 'week') {
+          const week = await usage.snapshot({ view: 'week' });
+          requireActive();
+          return send(res, 200, week);
+        }
         const runtime = await setup.runtime();
         const { model, hasApiKey, configured } = runtime.status.model;
         const summary = await usage.snapshot();
@@ -1150,10 +1191,11 @@ export function createMultiApp({ env = process.env, stateFile = env.YUBAN_STATE_
         return await relayFor(account).handle(req, res, { path: qqWebhook });
       }
 
+      const expected = req.headers['x-yuban-account'];
+      if (method === 'GET' && !expected && LOGIN_ASSETS.has(path)) return await serveAsset(req, res, path);
       const headers = new Headers(req.headers);
       const sameOrigin = consoleOriginMatches(req, secure);
       const account = await auth.authenticate(headers, { secure });
-      const expected = req.headers['x-yuban-account'];
       if (expected && (!account || expected !== encodeURIComponent(account.username))) return requireLogin(res, path, method);
       const proxyIp = env.YUBAN_TRUST_PROXY === '1' ? req.headers['x-real-ip'] : null;
       const authResponse = await auth.handle({

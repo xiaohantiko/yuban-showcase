@@ -36,11 +36,12 @@ const reportedClaim = /(?:说(?:过|道)?|写道|讲过|表示|提到(?:过)?|�
 const selfAsSpeaker = /(?:^|[。！？!?,，；;])\s*(?:其实|之前|以前|刚才|昨天|昨晚|当时|那天|上次)*我(?:自己|之前|曾经|早就|一直|刚才|昨天|昨晚|当时|那天|上次|跟你|对你|和你|也|刚|就)*$/u;
 const otherAsSubject = /(?:^|[。！？!?,，；;])\s*(?:我的?|我们(?:的)?)?(?:朋友|同事|同学|室友|同桌|家人|邻居|[他她]们?)(?:自己|其实|一直|最|更|特别|平时|终于|刚刚|昨天|昨晚|今天|很|非常|也|刚|才)*(?:喜欢|偏爱|习惯|考上|毕业|被录取|拿到|完成|跑完|难过|伤心|开心)|\b(?:he|she|they|my (?:friend|colleague|roommate))\s+(?:said|says|wrote|asked|told|prefers?|likes?|loves?)\b/iu;
 const characterVoice = /(?:故事|小说|剧本|游戏|设定|台词|角色扮演)(?:中|里|中的|里的|设定中|设定里)(?:的)?(?:我|我们|自己)|(?:随口|临时|瞎|胡乱)编的/iu;
+const withdrawnFact = /(?:才怪|是假的|是我瞎说的|我开玩笑的|早就过时了|已经是以前的事了)[呀啦吧啊了。！!\s]*$/u;
 const quoteLiteral = /“[^”]*(?:”|$)|「[^」]*(?:」|$)|『[^』]*(?:』|$)|"[^"]*(?:"|$)/gu;
 const outsideQuotes = text => text.replace(quoteLiteral, '〔〕');
 
 export function isOwnerMemoryStatement(text) {
-  if (disputedClaim.test(text) || otherAsSubject.test(text) || characterVoice.test(text)) return false;
+  if (disputedClaim.test(text) || otherAsSubject.test(text) || characterVoice.test(text) || withdrawnFact.test(text)) return false;
   const outside = outsideQuotes(text);
   if (outside !== text && !kindsIn(outside).length && [...text.matchAll(quoteLiteral)].some(([quote]) => /我|咱|\b(?:I|we|my|our)\b/iu.test(quote))) return false;
   for (const report of text.matchAll(reportedClaim)) {
@@ -56,7 +57,7 @@ function statements(text) {
   const quotes = [];
   const parts = [];
   let start = 0;
-  for (const token of text.matchAll(/[“”「」『』"。！？!?\r\n；;]|[，,](?=\s*(?:(?:但(?:是)?|不过|实际上)(?:我|对我来说)|我(?:自己|本人)(?:更|最|偏爱|喜欢)))/gu)) {
+  for (const token of text.matchAll(/[“”「」『』"。！？!?\r\n；;]|[，,](?=\s*(?:(?:但(?:是)?|不过|实际上)(?:我|对我来说)|我(?:自己|本人)(?:更|最|偏爱|喜欢)|(?:现在我|我现在)(?:已[经]?|不|更|最|喜欢|偏爱)))/gu)) {
     const mark = token[0];
     if (quotes.length && mark === quotes.at(-1)) {
       quotes.pop();
@@ -89,8 +90,60 @@ function kindsIn(text) {
   if (shared && /每周|每天|每晚|每月|每次|固定|老规矩|惯例|\bevery\s+(?:day|week|night|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/iu.test(text)) kinds.push('ritual');
   if (shared && /约好|约定|下次|改天|下周|下个月|到时候|以后|一起计划|\b(?:next time|we agreed|we planned)\b/iu.test(text)) kinds.push('shared-plan');
   if (/(?:我|我们|咱们)(?:终于|第一次|刚刚)?.{0,10}(?:考上|被录取|毕业了|毕业啦|通过了考试|跑完了|出版了|发布了.{0,5}(?:作品|项目)|完成了.{0,10}(?:项目|作品|比赛)|拿到.{0,8}(?:奖|证书))|\bi (?:finally |just )?(?:graduated|finished my first|won my first|published my first)\b/iu.test(text)) kinds.push('milestone');
-  if (/我(?:自己|本人)?(?:一直|平时|通常|特别|更|最|一向)(?:喜欢|爱|偏爱|习惯)|我(?:自己|本人)?偏爱|我的最爱|\bi (?:always|usually|really) (?:prefer|enjoy|like)\b|\bmy favou?rite\b/iu.test(text)) kinds.push('preference');
+  if (/我(?:自己|本人)?(?:一直|平时|通常|特别|更|最|一向)(?:喜欢|爱|偏爱|习惯)|我(?:自己|本人)?偏爱|我的最爱|\bi (?:always|usually|really) (?:prefer|enjoy|like)\b|\bmy favou?rite\b/iu.test(text)
+    || changedPreference.test(text)) kinds.push('preference');
   return kinds;
+}
+
+const changedPreference = /^(?:但是|但|不过|其实)?(?:现在我|我现在|我已经|我早就)(?:已经)?(?:不再|不|更|最|又)?(?:喜欢|偏爱)|^我不(?:再)?喜欢[^，。！？,!?；;]{1,24}了$/u;
+
+// Only an explicit first-person statement about the same item supersedes a
+// previous preference. Similar names and other kinds of memories stay separate.
+function preferenceClaim(evidence) {
+  const [statement] = evidence.split(/[，,]\s*(?=(?:现在)?(?:改喝|改吃|改成|改为|更喜欢|更偏爱))/u, 1);
+  const match = /^(?:但是|但|不过|其实)?(?:现在)?我(?:自己|本人)?(?:现在|一直|平时|通常|一向|早就)?(?:已经)?(?:(不再|不)|更|最|又|特别)?(?:喜欢|偏爱)(?:吃|喝)?([^，。！？,!?；;]{1,24}?)(?:了|啦|呀|啊)?[。！!]?$/u.exec(statement);
+  return match ? { topic: normalized(match[2]), negative: Boolean(match[1]) } : null;
+}
+
+function preferenceTopic(detail) {
+  return detail.kind === 'preference' ? preferenceClaim(detail.evidence)?.topic : null;
+}
+
+export function currentOwnerMoments(moments) {
+  const latest = new Map();
+  const eligible = [];
+  for (const moment of moments) {
+    if (!isOwnerMemoryStatement(moment.evidence)) continue;
+    const topic = preferenceTopic(moment);
+    if (!topic) eligible.push(moment);
+    else {
+      const previous = latest.get(topic);
+      if (!previous || moment.at >= previous.at) latest.set(topic, moment);
+    }
+  }
+  return [...eligible, ...latest.values()];
+}
+
+// Manual notes have stable IDs but no reliable timestamps. If they disagree
+// with an automatic observation, keep both in storage and assume neither.
+export function consistentRecallSources(notes, moments) {
+  const current = currentOwnerMoments(moments);
+  if (!notes.length) return { notes, moments: current };
+  const claims = new Map();
+  const disputed = new Set();
+  function check(evidence) {
+    const claim = preferenceClaim(evidence);
+    if (!claim?.topic) return;
+    if (claims.has(claim.topic) && claims.get(claim.topic) !== claim.negative) disputed.add(claim.topic);
+    claims.set(claim.topic, claim.negative);
+  }
+  for (const note of notes) check(note);
+  for (const moment of current) if (moment.kind === 'preference') check(moment.evidence);
+  if (!disputed.size) return { notes, moments: current };
+  return {
+    notes: notes.filter(note => !disputed.has(preferenceClaim(note)?.topic)),
+    moments: current.filter(moment => !disputed.has(preferenceTopic(moment))),
+  };
 }
 
 export function isSharedMemoryEvidence(value) {
@@ -205,6 +258,21 @@ function retentionScore(moment) {
   return priority[moment.kind] + Math.min(2, moment.count - 1);
 }
 
+function replacementFor(moments, incoming) {
+  // Resolve the incoming correction before ranking by frequency. Retaining an
+  // often-repeated old preference after its correction expires would revive it.
+  const current = new Set(currentOwnerMoments([...moments, incoming]));
+  if (!current.has(incoming)) return null;
+  const obsolete = moments.find(moment => moment.kind === 'preference'
+    && !current.has(moment) && isOwnerMemoryStatement(moment.evidence));
+  if (obsolete) return obsolete;
+  const weakest = moments.reduce((weakest, moment) => (
+    retentionScore(moment) < retentionScore(weakest) || (retentionScore(moment) === retentionScore(weakest) && moment.at < weakest.at)
+      ? moment : weakest
+  ));
+  return priority[incoming.kind] >= retentionScore(weakest) ? weakest : null;
+}
+
 export function rememberSharedMemory(memory, detail, sourceText, at, renew = false) {
   if (!isSharedMemoryDetail(detail) || typeof sourceText !== 'string' || !authorizesExcerpt(sourceText, detail.evidence)) return;
   const key = evidenceKey(detail.evidence);
@@ -213,6 +281,11 @@ export function rememberSharedMemory(memory, detail, sourceText, at, renew = fal
   const fingerprint = digest(key);
   const shared = memory.shared ?? { moments: [], forgotten: [], nextId: 1 };
   if (shared.forgotten.some(item => item.key === fingerprint || item.source === source || item.lastSource === source)) return;
+
+  // A delayed classifier can rediscover an earlier message in its five-turn
+  // sample. Keep the direct statement when its timestamp is at least as new.
+  const topic = preferenceTopic(detail);
+  if (!renew && topic && shared.moments.some(moment => moment.at >= at && preferenceTopic(moment) === topic)) return;
 
   if (renew && detail.kind === 'inside-joke') {
     const correction = explicitAliasCorrection(sourceText);
@@ -227,8 +300,10 @@ export function rememberSharedMemory(memory, detail, sourceText, at, renew = fal
   }
   const existing = shared.moments.find(moment => {
     const oldKey = evidenceKey(moment.evidence);
-    return oldKey === key || (moment.kind === detail.kind && Math.min(oldKey.length, key.length) >= 5
-      && (oldKey.includes(key) || key.includes(oldKey)));
+    if (oldKey === key) return true;
+    if (moment.kind !== detail.kind || Math.min(oldKey.length, key.length) < 5) return false;
+    if (!oldKey.includes(key) && !key.includes(oldKey)) return false;
+    return !topic || preferenceTopic(moment) === topic;
   });
   if (existing) {
     if (renew && at > existing.at) {
@@ -239,15 +314,14 @@ export function rememberSharedMemory(memory, detail, sourceText, at, renew = fal
     return;
   }
   if (shared.nextId > MAX_MOMENT_ID) return;
+  const incoming = { id: shared.nextId, ...detail, count: 1, at, source, lastSource: null };
   if (shared.moments.length >= MAX_MOMENTS) {
-    const weakest = shared.moments.reduce((weakest, moment) => (
-      retentionScore(moment) < retentionScore(weakest) || (retentionScore(moment) === retentionScore(weakest) && moment.at < weakest.at)
-        ? moment : weakest
-    ));
-    if (priority[detail.kind] < retentionScore(weakest)) return;
-    shared.moments.splice(shared.moments.indexOf(weakest), 1);
+    const replaced = replacementFor(shared.moments, incoming);
+    if (!replaced) return;
+    shared.moments.splice(shared.moments.indexOf(replaced), 1);
   }
-  shared.moments.push({ id: shared.nextId++, ...detail, count: 1, at, source, lastSource: null });
+  shared.moments.push(incoming);
+  shared.nextId++;
   memory.shared = shared;
 }
 

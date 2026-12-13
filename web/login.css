@@ -2,20 +2,30 @@
   min-height: 100vh;
   min-height: 100dvh;
   display: grid;
-  place-items: center;
-  padding: 28px 16px;
-  background: radial-gradient(ellipse at 66% 14%, var(--side), var(--paper) 65%);
+  grid-template-columns: minmax(0, 1.05fr) minmax(390px, 1fr);
+  background: white;
 }
-
+.auth-scene {
+  margin: 20px 0 20px 20px;
+  border-radius: 20px;
+  background: #e4ecde url('/assets/suzhou-31aa83175d59.webp') 76% center / cover no-repeat;
+}
 .auth-card {
-  width: min(100%, 448px);
-  padding: clamp(22px, 6vw, 36px);
-  border: 1px solid var(--line);
-  border-radius: 17px;
-  background: #fffdfd;
-  box-shadow: 0 14px 45px #4d36570b;
+  align-self: center;
+  justify-self: center;
+  width: min(100%, 458px);
+  padding: 30px clamp(24px, 4.8vw, 40px);
 }
-
+@media (max-width: 800px) {
+  .auth-shell { grid-template-columns: 100%; grid-template-rows: clamp(110px, 24vh, 200px) 1fr; }
+  .auth-scene { margin: 12px 12px 0; background-position: 75% 52%; }
+  .auth-card { align-self: start; }
+}
+@media (max-height: 640px) and (max-width: 800px) {
+  .auth-scene { display: none; }
+  .auth-shell { grid-template-rows: auto; }
+}
+.auth-field input:focus { border-color: var(--accent); outline: 3px solid var(--wash); }
 .auth-brand { margin: 0 0 25px; }
 .auth-card h1 { font-size: clamp(24px, 5.8vw, 30px); line-height: 1.25; }
 .auth-description { margin-top: 8px; color: var(--muted); line-height: 1.65; }

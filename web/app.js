@@ -1,5 +1,12 @@
 const $ = (id) => document.getElementById(id);
-const routes = { admin: '管理后台', overview: '开始使用', ai: '高级接入', persona: '人设与记忆', companionship: '陪伴插件', greetings: '主动问候', usage: '用量看板', help: '使用说明', activity: '运行记录', feedback: '问题反馈' };
+const routes = {
+  admin: '管理后台', overview: '陪伴概览', connection: '连接设置', ai: '高级接入',
+  persona: '人设档案', memory: '相处记忆', thinking: '思考方式',
+  companionship: '陪伴插件', greetings: '问候与语音', usage: '用量看板',
+  help: '使用说明', activity: '运行记录', feedback: '问题反馈',
+};
+const companionRoutes = ['persona', 'memory', 'thinking'];
+const setupRoutes = ['overview', 'connection'];
 const fields = { enabled: 'greet-enabled', outreachMode: 'outreach-mode', greetingVoice: 'greeting-voice', afterMinutes: 'delay', timeZone: 'chat-time-zone', quietEnabled: 'quiet-enabled', quietStart: 'quiet-start', quietEnd: 'quiet-end', voiceReplyMode: 'voice-mode', useDeepseekVoice: 'allow-deepseek-voice' };
 const field = (name) => $(fields[name]);
 const time = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
@@ -413,12 +420,230 @@ function buildDshCatalog() {
   }
   renderDshPlan();
 }
+const replyStyles = {
+  auto: ['智能切换', '跟着话题调整回复深度'],
+  quick: ['轻快简短', '先说重点，留出接话的空间'],
+  careful: ['细致梳理', '结合上下文，理清问题再回应'],
+};
+const styleExamples = {
+  choice: {
+    question: '新工作离家近很多，可我又舍不得现在的同事。',
+    auto: '跟一群合得来的人上班，确实挺难得的。换过去的话，每天路上能省多久呀？',
+    quick: '要是还能常约他们吃饭，你会想换吗？',
+    careful: '换成我，会先问问新团队平时怎么合作。要是那边也合得来，每天还省下一段路，我会偏向换。老同事嘛，下班了照样能约饭。',
+  },
+  tired: {
+    question: '今天真的好累，回家连灯都懒得开。',
+    auto: '那就先在沙发上窝会儿。今天怎么啦，想跟我说说吗？',
+    quick: '辛苦啦。今天怎么了？',
+    careful: '回到家才发现一点力气都没有了啊。是今天事情挤在一起了，还是有件事让你一直放不下？',
+  },
+  recall: {
+    question: '你还记得我上次说想去哪儿吗？',
+    auto: '我一下想不起来了，给我个小提示？',
+    quick: '提醒我一个字好不好？',
+    careful: '那个地方我没记准。你再告诉我一次吧，是什么让你特别想去那儿？',
+  },
+};
+function renderStyleExample() {
+  const sample = styleExamples[$('style-scenario').value];
+  $('style-question').textContent = sample.question;
+  $('style-example').textContent = sample[$('companion-settings').elements.replyStyle.value] || sample.auto;
+}
+
+function renderPartner({ services, settings, logs }) {
+  const configured = services.model === 'configured';
+  const bound = Boolean(ownerSnapshot?.bound);
+  const adapter = services[ownerSnapshot?.owner?.transport === 'onebot' ? 'onebot' : 'qq'];
+  const paused = services.dsh?.activation?.botEnabled === false;
+  const connected = bound && adapter?.configured && adapter.verified && !paused;
+  $('partner-name').textContent = settings.companionName || '我的伙伴';
+  const status = $('partner-status');
+  status.textContent = paused ? '已暂停' : connected ? 'QQ 已连接' : bound ? '已认领' : 'QQ 待连接';
+  status.classList.toggle('connected', connected);
+  const provider = MODEL_CATALOG.find(item => item.models.some(model => model.model === services.modelId));
+  const name = provider?.models.find(item => item.model === services.modelId)?.name || services.modelId;
+  const voice = services.voiceSelection;
+  const voiceName = { elevenlabs: 'Akane', bailian: '百炼定制音色', deepseek: '海星', remote: '云端语音', macos: '本机语音' }[services.voice];
+  const voiceLabel = settings.voiceReplyMode === 'text' || !voiceName || voice?.needsRecovery ? '文字回复' : voiceName;
+  $('partner-model').textContent = configured ? [(name || '模型已连接').replace('（推荐）', ''), voiceLabel].join('  ·  ') : '选择一个模型，开始你的 QQ 陪伴';
+  const next = $('next-step');
+  next.hidden = configured && bound && !paused;
+  next.querySelector('span').textContent = !configured ? '选好 AI 模型，再连接你的 QQ' : paused
+    ? '确认机器人能力后继续使用' : '完成 QQ 接入和主人认领';
+  const style = replyStyles[settings.replyStyle] ?? replyStyles.auto;
+  $('home-style').textContent = style[0];
+  $('home-style-caption').textContent = style[1];
+  const outreach = services.outreach;
+  const authorized = outreach?.enabled && !outreach.paused && settings.enabled;
+  const mode = { daily: '每日问候', adaptive: '智能联系', manual: '定时联系' }[settings.outreachMode];
+  $('home-outreach').textContent = authorized ? mode || '已开启' : outreach?.paused ? '已暂停' : '未开启';
+  $('home-outreach-caption').textContent = authorized
+    ? settings.quietEnabled ? settings.quietStart + ' – ' + settings.quietEnd + ' 免打扰' : '未设置免打扰时段'
+    : outreach?.enabled ? '在问候设置中恢复' : '在陪伴插件中授权';
+  $('home-outreach').closest('a').href = outreach?.enabled ? '#greetings' : '#companionship';
+  const recent = $('recent-events');
+  recent.replaceChildren();
+  for (const entry of (logs || []).slice(0, 4)) {
+    const row = document.createElement('li');
+    const label = document.createElement('span');
+    const date = document.createElement('time');
+    const event = { reply: '消息回复', greeting: '主动问候', plugin: '陪伴插件', check: '连接测试', balance: '余额提醒', memory: '记忆更新' }[entry.kind] || '平台回调';
+    const channel = { qq: 'QQ ', onebot: 'OneBot ' }[entry.transport] || '';
+    const success = entry.status === 'ok';
+    row.classList.toggle('failed', !success);
+    label.textContent = channel + event + (success ? '成功' : '失败');
+    if (entry.kind === 'reply' && success) {
+      if (entry.detail === '已发送语音回复') label.textContent = channel + '语音已发送';
+      if (entry.detail?.includes('语音未送出')) label.textContent = channel + '语音失败，已改发文字';
+      if (entry.detail?.includes('已发送文字提示')) label.textContent = channel + '模型未回复，已发送提示';
+      if (entry.detail?.includes('语音未送出') || entry.detail?.includes('已发送文字提示')) row.classList.add('failed');
+    }
+    const stamp = new Date(entry.at);
+    if (Number.isFinite(stamp.valueOf())) {
+      date.dateTime = stamp.toISOString();
+      date.textContent = time.format(stamp);
+    }
+    row.append(icon(row.classList.contains('failed') ? 'info' : entry.kind === 'greeting' ? 'sun' : 'check'), label, date);
+    recent.append(row);
+  }
+  if (!recent.childElementCount) recent.textContent = '接入 QQ 后，这里会显示收发状态。';
+}
+
+const categoryLabels = {
+  preference: '个人偏好', 'inside-joke': '专属玩笑', ritual: '相处习惯',
+  'shared-plan': '共同约定', milestone: '重要时刻', notes: '手动笔记',
+};
+let memoryRequest = 0;
+async function loadMemorySummary(preloaded) {
+  const id = ++memoryRequest;
+  const account = accountUsername();
+  const display = (label, hint, detail) => {
+    $('home-memory').textContent = label;
+    $('home-memory-caption').textContent = hint;
+    $('memory-status').textContent = detail;
+    $('memory-summary').hidden = true;
+  };
+  if (!account) return display('未登录', '登录后查看记忆', '登录绑定 QQ 的账号后，可以查看记忆分类。');
+  if (state.settings.memoryEnabled === false) return display('已暂停', '已保存的记忆将保留', '打开「允许使用记忆」并保存后，可继续使用已获授权的记忆。');
+  try {
+    const summary = preloaded ?? await request('/api/memory/summary');
+    if (id !== memoryRequest || redirectingToLogin || accountUsername() !== account) return;
+    if (!summary.bound) return display('未绑定', '请先认领 QQ 机器人', '先到连接设置认领你的 QQ，再在私聊里发送「开启记忆」。');
+    if (state.services.dsh?.activation?.botEnabled === false) return display('已暂停', '请先启用机器人', '机器人已暂停，重新启用后再查看。');
+    if (!summary.enabled) return display('待授权', '在 QQ 发送「开启记忆」', '在已认领的 QQ 私聊中发送一次「开启记忆」，以后就能从日常对话中积累记忆。');
+    if (!isUsageCount(summary.count) || !Array.isArray(summary.categories)) throw new Error();
+    const groups = summary.categories.filter(item => Object.hasOwn(categoryLabels, item.kind) && isUsageCount(item.count));
+    if (summary.notes > 0) groups.push({ kind: 'notes', count: summary.notes });
+    groups.sort((a, b) => b.count - a.count);
+    display(summary.count + ' 条', groups.length ? groups.slice(0, 3).map(group => categoryLabels[group.kind]).join(' · ') : '聊天中自然积累',
+      summary.count ? '已获 QQ 授权，按话题回忆你们聊过的事。' : '已获 QQ 授权。聊到偏好、约定和玩笑时，伙伴会挑选值得记住的细节。');
+    $('memory-summary').hidden = false;
+    $('memory-count').textContent = summary.count;
+    $('memory-rail').replaceChildren();
+    $('memory-categories').replaceChildren();
+    for (const { kind, count } of groups) {
+      const bar = document.createElement('span');
+      bar.className = kind;
+      bar.style.flexGrow = String(count);
+      $('memory-rail').append(bar);
+      const item = document.createElement('li');
+      item.className = kind;
+      const total = document.createElement('strong');
+      total.textContent = count + ' 条';
+      item.append(categoryLabels[kind], total);
+      $('memory-categories').append(item);
+    }
+  } catch {
+    if (id === memoryRequest && accountUsername() === account) display('暂不可用', '点击刷新重试', '暂时读不到记忆统计，请刷新或确认云端版本。');
+  }
+}
+
+let trendMetric = 'requests';
+let trendRows = [];
+let trendRequest = 0;
+async function loadTrend() {
+  const id = ++trendRequest;
+  const account = accountUsername();
+  try {
+    const snapshot = desktopPreview ? {} : await request('/api/usage?view=week');
+    if (id !== trendRequest || account !== accountUsername() || redirectingToLogin) return;
+    trendRows = (snapshot.byDay ?? []).slice(-7).filter(row => isUsageDate(row.date) && isUsageCount(row.requests) && isUsageCount(row.totalTokens));
+  } catch {
+    if (id !== trendRequest) return;
+    trendRows = [];
+  }
+  renderTrend();
+}
+function chartElement(name, attributes) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', name);
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+  return node;
+}
+function renderTrend() {
+  const chart = $('trend-chart');
+  const days = $('trend-days');
+  chart.replaceChildren();
+  days.replaceChildren();
+  const values = trendRows.map(row => row[trendMetric]);
+  const available = values.length && (trendMetric !== 'totalTokens' || trendRows.some(hasUsageTokens));
+  const total = values.reduce((sum, value) => sum + value, 0);
+  $('trend-total').textContent = available ? usageFormatter.format(total) : '—';
+  $('trend-unit').textContent = trendMetric === 'requests' ? '次请求' : 'Token';
+  if (!available || !total) {
+    chart.textContent = !values.length ? '暂时没有可用的统计' : !available ? '服务商未返回 Token 数据' : '近 7 天还没有模型请求';
+    return;
+  }
+  const svg = chartElement('svg', { viewBox: '0 0 500 108', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
+  const gradient = chartElement('linearGradient', { id: 'trend-ink', x1: 0, x2: 0, y1: 0, y2: 1 });
+  gradient.append(chartElement('stop', { offset: '0%', 'stop-color': '#68b59c', 'stop-opacity': '.32' }),
+    chartElement('stop', { offset: '100%', 'stop-color': '#68b59c', 'stop-opacity': '.02' }));
+  svg.append(gradient);
+  for (const y of [18, 58, 98]) svg.append(chartElement('path', { d: 'M0 ' + y + ' H500', stroke: '#dee8e3', 'stroke-width': 1, 'stroke-dasharray': '4 5' }));
+  const max = Math.max(...values);
+  const points = values.map((value, index) => [5 + index * 490 / Math.max(1, values.length - 1), 98 - 88 * value / max]);
+  let path = 'M' + points[0].join(' ');
+  for (let index = 1; index < points.length; index++) {
+    const [x, y] = points[index];
+    const [px, py] = points[index - 1];
+    const midpoint = (x + px) / 2;
+    path += ' C' + midpoint + ' ' + py + ' ' + midpoint + ' ' + y + ' ' + x + ' ' + y;
+  }
+  svg.append(chartElement('path', { d: path + ' L495 108 H5 Z', fill: 'url(#trend-ink)', stroke: 'none' }),
+    chartElement('path', { d: path, fill: 'none', stroke: 'currentColor', 'stroke-width': 2.4, 'vector-effect': 'non-scaling-stroke' }));
+  for (const [index, [x, y]] of points.entries()) {
+    const row = trendRows[index];
+    const dot = chartElement('circle', { cx: x, cy: y, r: 3.5, fill: 'white', stroke: 'currentColor', 'stroke-width': 2 });
+    const label = document.createElement('span');
+    const date = row.date.slice(5).replace('-', '/');
+    label.textContent = date;
+    const description = date + ' · ' + usageFormatter.format(values[index]) + (trendMetric === 'requests' ? ' 次请求' : ' Token');
+    label.setAttribute('aria-label', description);
+    label.tabIndex = 0;
+    label.dataset.value = description;
+    const title = chartElement('title', {});
+    title.textContent = description;
+    dot.append(title);
+    days.append(label);
+    svg.append(dot);
+  }
+  chart.append(svg);
+}
+for (const button of document.querySelectorAll('[data-metric]')) {
+  button.addEventListener('click', () => {
+    trendMetric = button.dataset.metric;
+    for (const option of document.querySelectorAll('[data-metric]')) option.setAttribute('aria-pressed', String(option === button));
+    renderTrend();
+  });
+}
+
 function savedCompanionConfig() {
   const saved = state?.settings ?? {};
   return {
     companionName: saved.companionName ?? '',
     companionPersona: saved.companionPersona ?? '',
     memoryEnabled: saved.memoryEnabled !== false,
+    replyStyle: saved.replyStyle ?? 'auto',
   };
 }
 function currentCompanionConfig() {
@@ -426,6 +651,7 @@ function currentCompanionConfig() {
     companionName: $('companion-name').value.trim(),
     companionPersona: $('companion-persona').value.trim(),
     memoryEnabled: $('memory-enabled').checked,
+    replyStyle: $('companion-settings').elements.replyStyle.value,
   };
 }
 const sameCompanionConfig = (a, b) => Object.keys(a).every((key) => a[key] === b[key]);
@@ -435,13 +661,27 @@ function renderCompanion() {
     $('companion-name').value = saved.companionName;
     $('companion-persona').value = saved.companionPersona;
     $('memory-enabled').checked = saved.memoryEnabled;
+    $('companion-settings').elements.replyStyle.value = saved.replyStyle;
   }
   $('qq-profile-name').textContent = saved.companionName;
   $('copy-qq-profile-name').disabled = !saved.companionName;
   const choice = currentCompanionConfig();
   $('persona-count').textContent = `${$('companion-persona').value.length} / 1000`;
-  $('save-companion').disabled = !state || sameCompanionConfig(choice, saved) || companionSaving;
-  $('companion-note').textContent = desktopPreview ? '离线设置保存在本机。要应用到 QQ，请在云端控制台保存。' : '保存后应用于下一条陪伴回复。';
+  const changed = !sameCompanionConfig(choice, saved);
+  $('save-companion').disabled = !state || !changed || companionSaving;
+  $('revert-companion').hidden = !changed || companionSaving;
+  $('reasoning-note').hidden = choice.replyStyle !== 'careful' || !['deepseek-v4-pro', 'deepseek-flash'].includes(state?.services?.modelId);
+  $('style-choices').disabled = !state?.settings?.replyStyle;
+  $('style-disabled').hidden = $('style-choices').disabled === false || !state;
+  $('profile-name').textContent = choice.companionName || '我的伙伴';
+  $('profile-description').textContent = choice.companionPersona || '写下人设后，可以在这里预览。';
+  renderStyleExample();
+  const edits = [];
+  if (choice.companionName !== saved.companionName || choice.companionPersona !== saved.companionPersona) edits.push('人设');
+  if (choice.memoryEnabled !== saved.memoryEnabled) edits.push('记忆开关');
+  if (choice.replyStyle !== saved.replyStyle) edits.push('思考方式');
+  $('companion-note').textContent = companionSaving ? '正在保存…' : changed ? '待保存 · ' + edits.join('、')
+    : desktopPreview ? '预览设置保存在本机。' : '保存后应用于下一条陪伴回复。';
 }
 const publicCloud = () => !desktopPreview && (state?.runtime === 'cloud' || (location.protocol === 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)));
 function openSetupStep(id, scroll = false) {
@@ -623,13 +863,17 @@ function renderSetup() {
   const qqVerified = qqConfigured && Boolean(state?.services.qq?.verified);
   const onebotConfigured = Boolean(state?.services.onebot?.configured);
   const qqBound = qqConfigured && ownerSnapshot?.bound && ownerSnapshot.owner?.transport === 'qq';
+  if (state) renderPartner(state);
   const ownerReady = (qqVerified && qqBound) || (onebotConfigured && ownerSnapshot?.bound && ownerSnapshot.owner?.transport === 'onebot');
-  badge('step-cloud-status', cloud ? '已连接' : '未连接', cloud ? 'success' : 'neutral');
+  const localService = !cloud && !desktopPreview && Boolean(accountUsername());
+  badge('step-cloud-status', cloud ? '已连接' : localService ? '本地预览' : '未连接', cloud ? 'success' : 'neutral');
   $('setup-retry')?.toggleAttribute('hidden', true);
   $('cloud-address-help')?.toggleAttribute('hidden', cloud);
   badge('step-model-status', model?.needsRecovery ? '需重新填写' : modelConfigured ? '已就绪' : cloud ? '待填写' : '待连接', modelConfigured ? 'success' : 'neutral');
   badge('qq-status', ownerReady ? '已就绪' : qq?.needsRecovery ? '需重新填写' : qqBound ? '已认领' : qqVerified || onebotConfigured ? '待认领' : qqConfigured ? '待填写回调' : cloud ? '待填写' : '待连接', ownerReady ? 'success' : 'neutral');
-  $('setup-cloud-note').textContent = cloud ? '已连接到宇伴云端。接下来选一个 AI。' : '你现在可以离线试用。想在 QQ 里使用，需要先连接云端。';
+  $('setup-cloud-note').textContent = cloud ? '已连接到宇伴云端。接下来选一个 AI。'
+    : localService ? '当前连接本机预览服务。正式使用 QQ 需要可从公网访问的云端地址。'
+    : '你现在可以离线试用。想在 QQ 里使用，需要先连接云端。';
   $('setup-model-note').textContent = model?.needsRecovery ? '云端口令已变更。请重新填入 AI 密钥。'
     : modelConfigured ? `当前模型：${model?.model || state?.services.modelId || '已配置'}。需要更换时再填写新密钥。`
     : canSave ? '选择已有账号的服务商。验证时只会请求一条很短的回复。'
@@ -811,6 +1055,7 @@ async function saveImportedMemory() {
   try {
     const result = await request('/api/plugins/memory/import', 'POST', { plugin: importPluginId, notes });
     if (requestId !== memoryImportRequestId) return;
+    void loadMemorySummary();
     feedback('save-memory-import-feedback', `已存入 ${result.added} 条，已存在的 ${result.duplicates} 条已跳过。可在 QQ 发「查看记忆」核对。`, 'success');
     await refresh();
   } catch (error) {
@@ -1102,17 +1347,33 @@ $('elevenlabs-voice-off').addEventListener('click', () => { void selectQQVoice(f
 
 function activeRoute() {
   const key = location.hash.slice(1);
-  if (key === 'overview-qq') return 'overview';
+  if (key === 'overview-qq') return 'connection';
   if (key !== 'admin' && (key !== 'feedback' || isMember()) && Object.hasOwn(routes, key)) return key;
   return location.pathname === '/admin' && (!state || isAdmin()) ? 'admin' : 'overview';
 }
+function expandNavigation(open) {
+  $('console-nav').classList.toggle('expanded', open);
+  $('nav-trigger').setAttribute('aria-expanded', String(open));
+  $('nav-trigger').setAttribute('aria-label', open ? '收起导航' : '展开全部导航');
+}
+$('nav-trigger').addEventListener('click', () => expandNavigation(!$('console-nav').classList.contains('expanded')));
+$('console-nav').addEventListener('click', event => {
+  if (event.target.closest('a')) expandNavigation(false);
+});
 function navigate() {
   const current = activeRoute();
+  expandNavigation(false);
   if (current !== 'greetings') closeVoicePanels();
+  $('companion-settings').hidden = !companionRoutes.includes(current);
   for (const name of Object.keys(routes)) $(name).hidden = current !== name;
+  $('sync-now').hidden = ['admin', 'usage', 'help', 'feedback', 'activity'].includes(current);
   for (const link of document.querySelectorAll('[data-route]')) {
     if (link.dataset.route === current) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
+  }
+  const selectedLink = document.querySelector('nav a[aria-current]');
+  if (selectedLink && selectedLink.parentElement.scrollWidth > selectedLink.parentElement.clientWidth) {
+    selectedLink.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
   $('breadcrumb').textContent = routes[current];
   window.scrollTo(0, 0);
@@ -1130,7 +1391,9 @@ function navigate() {
   if (current !== 'usage') ++usageRequestId;
   if (current === 'admin') return void loadAdmin();
   if (current === 'usage') return void loadUsage();
-  if (!state || ['activity', 'ai', 'persona', 'overview', 'companionship', 'greetings'].includes(current)) void refresh();
+  // A single draft spans these editors. Moving between them needs no round-trip.
+  if (state && ['persona', 'thinking'].includes(current) && companionDirty) return;
+  if (!state || !['help', 'feedback'].includes(current)) void refresh();
 }
 async function request(path, method = 'GET', body, controller = new AbortController()) {
   if (macPreview) {
@@ -1577,7 +1840,7 @@ function renderLogs(logs) {
       at.textContent = time.format(stamp);
     }
     const via = { qq: 'QQ 官方', onebot: 'OneBot', demo: '中转服务' }[log.transport] || '中转服务';
-    const kind = { reply: '回复', greeting: '主动问候', check: '测试', plugin: '插件' }[log.kind] || '回调';
+    const kind = { reply: '回复', greeting: '主动问候', check: '测试', plugin: '插件', memory: '记忆更新', balance: '余额提醒' }[log.kind] || '回调';
     title.textContent = `${via} · ${kind}`;
     const wakeupQuotaReached = log.transport === 'qq' && log.kind === 'greeting' && log.status === 'error'
       && typeof log.detail === 'string' && /^(?:平台返回 )?40034122$/.test(log.detail);
@@ -1674,7 +1937,7 @@ function render(next) {
     : usingAkane ? 'QQ 当前选用 Akane。在这里填入百炼音色 ID 和密钥即可切换。' : '可选用本次试听或之前在宇伴生成的声音。';
   if (!canDesignVoice && $('voice-design').open) closeVoiceDesign();
   $('environment').lastChild.textContent = cloud ? '云端控制台' : desktopPreview ? '离线预览' : '本地预览';
-  $('sidebar-status').textContent = cloud ? '云端服务' : '控制台';
+  $('sidebar-status').textContent = admin ? '' : member ? '个人账号' : cloud ? '云端服务' : '本机服务';
   $('health-text').textContent = cloud ? '云端服务已响应' : desktopPreview ? '离线模式 · 未连接云端' : '本地服务已响应';
   const qqURL = endpointURL('qqWebhook');
   $('qq-url').textContent = qqURL || '回调地址暂未提供';
@@ -1746,6 +2009,11 @@ function render(next) {
 function showInitialConnectionError() {
   if (state || redirectingToLogin) return;
   $('environment').lastChild.textContent = '连接中断';
+  $('partner-status').textContent = '连接中断';
+  $('partner-model').textContent = '请检查网络后重试';
+  $('next-step').hidden = false;
+  $('next-step').querySelector('span').textContent = '检查连接设置';
+  for (const id of ['home-style', 'home-outreach', 'home-memory']) $(id).textContent = '暂不可用';
   badge('step-cloud-status', '加载失败');
   badge('step-model-status', '未读取');
   badge('qq-status', '未读取');
@@ -1760,7 +2028,7 @@ async function refresh(show = false) {
   const setupRevision = setupRequestId;
   const ownerRevision = ownerRequestId;
   try {
-    const next = await readState(activeRoute() === 'overview');
+    const next = await readState(setupRoutes.includes(activeRoute()) || activeRoute() === 'memory');
     if (greetingSettingsSaving || redirectingToLogin || before !== state) return;
     const sameAccount = !accountUsername() || accountUsername(next) === accountUsername();
     const overview = sameAccount && next.overview;
@@ -1772,11 +2040,14 @@ async function refresh(show = false) {
     if (overview?.owner && !ownerWorking && ownerRevision === ownerRequestId) acceptOwner(overview.owner);
     render(next);
     if (!state?.services?.dsh?.activation) void loadPluginActivation();
-    if (!overview && activeRoute() === 'overview') void loadSetup();
-    if (show) toast('运行记录已刷新');
+    if (!overview && setupRoutes.includes(activeRoute())) void loadSetup();
+    if (activeRoute() === 'overview') void loadTrend();
+    if (['overview', 'memory'].includes(activeRoute())) void loadMemorySummary(overview?.memory);
+    if (show) toast('已刷新');
   }
   catch (err) {
     $('health-text').textContent = '暂时无法连接中转服务';
+    $('environment').lastChild.textContent = '连接中断';
     showInitialConnectionError();
     if (show) toast(err.message);
   }
@@ -1791,7 +2062,7 @@ $('logout').addEventListener('click', async (event) => {
   const button = event.currentTarget;
   if (button.hidden || button.disabled) return;
   button.disabled = true;
-  button.textContent = '正在退出…';
+  button.setAttribute('aria-label', '正在退出…');
   closeVoicePanels();
   try {
     await request('/api/auth/logout', 'POST', {});
@@ -1801,7 +2072,7 @@ $('logout').addEventListener('click', async (event) => {
   } finally {
     if (!redirectingToLogin) {
       button.disabled = false;
-      button.textContent = '退出登录';
+      button.setAttribute('aria-label', '退出登录');
     }
   }
 });
@@ -1811,7 +2082,17 @@ $('copy-gpt-schema').addEventListener('click', () => copyCodeBlock('gpt-schema-u
 $('copy-qq-profile-name').addEventListener('click', () => copyCodeBlock('qq-profile-name', '已复制陪伴昵称'));
 $('copy-model').addEventListener('click', () => copyCodeBlock('model-config', '已复制模型配置'));
 $('copy-dsh-plan').addEventListener('click', () => copyCodeBlock('dsh-plan-text', '已复制安装清单'));
-$('companion-settings').addEventListener('input', () => {
+$('sync-now').addEventListener('click', async () => {
+  $('sync-now').disabled = true;
+  try { await refresh(true); } finally { $('sync-now').disabled = false; }
+});
+$('revert-companion').addEventListener('click', () => {
+  companionDirty = false;
+  renderCompanion();
+});
+$('style-scenario').addEventListener('change', renderStyleExample);
+$('companion-settings').addEventListener('input', (event) => {
+  if (event.target.id === 'style-scenario') return;
   companionDirty = true;
   renderCompanion();
 });
@@ -1822,10 +2103,13 @@ $('companion-settings').addEventListener('submit', async (event) => {
   companionSaving = true;
   renderCompanion();
   try {
-    const next = await request('/api/settings', 'PATCH', choice);
+    const saved = savedCompanionConfig();
+    const patch = Object.fromEntries(Object.entries(choice).filter(([key, value]) => value !== saved[key]));
+    const next = await request('/api/settings', 'PATCH', patch);
     companionDirty = !sameCompanionConfig(currentCompanionConfig(), choice);
     render(next);
-    toast(desktopPreview ? '预览人设已保存在本机' : '人设与记忆设置已保存');
+    if ('memoryEnabled' in patch) void loadMemorySummary();
+    toast(desktopPreview ? '预览设置已保存在本机' : '陪伴设置已保存');
   } catch (err) { toast(err.message); }
   finally { companionSaving = false; renderCompanion(); }
 });
@@ -2022,5 +2306,5 @@ navigate();
 setInterval(() => {
   const page = activeRoute();
   if (!document.hidden && (page === 'activity' || (page === 'greetings' && document.hasFocus() && accountUsername())
-    || (page === 'overview' && (ownerSnapshot?.expiresAt > Date.now() || (publicCloud() && state?.services.qq?.configured && !state.services.qq.verified))))) refresh();
+    || (page === 'connection' && (ownerSnapshot?.expiresAt > Date.now() || (publicCloud() && state?.services.qq?.configured && !state.services.qq.verified))))) refresh();
 }, 15000);
